@@ -1,0 +1,66 @@
+brief_match:
+  exclude_any:
+  - motion
+  - notice
+  - order
+  - decision
+  - affirmation
+  - affidavit
+  - letter
+  - stipulation
+  include_any:
+  - brief
+  # Job Aid target petitions/motions. Matched before exclude_any so the
+  # generic "motion" exclude word never suppresses these phrases.
+  target_any:
+  - petition for review
+  - petition for rehearing
+  - writ of mandamus
+  - writ of certiorari
+  - writ of habeas corpus
+  - motion for rehearing
+  - motion for review
+  - motion for reconsideration
+browser:
+  channel: chrome
+  executable_path: null
+court:
+  id: NY_AD2
+  name: "New York \u2014 AD2 (NYSCEF)"
+output:
+  # dir is unset here so the code default applies: BPMCourtAutoScan_Data/
+  # collect/NY_AD2 next to BPMCourtAutoScan.exe (or the project root when
+  # running from source). Override it here or in Settings if a custom
+  # location is ever needed.
+  # log_dir is unset so the code default applies: %LOCALAPPDATA%/
+  # BPMCourtAutoScan/logs (outside the user-facing data tree).
+  subfolder: null
+pause_seconds_between_dockets: 2
+selectors:
+  handdowns:
+    calendar_heading: '#Handdown .fc-toolbar h2'
+    decision_links: 'a[href*="HANDDOWN_LIST"]'
+    month_links: a[href*="Handdowns/"]
+    motion_list_links: 'a[href*="MOTION_LIST"]'
+  nyscef:
+    caption: span.captionText
+    # Verified live 2026-12-17 (recon): County dropdown on CaseSearch is
+    # select#txtCounty; option "Appellate Division - 2nd Dept" has value 96.
+    county_dropdown: select#txtCounty
+    county_option_value: '96'
+    case_search_input: '#txtCaseIdentifierNumber'
+    # Verified live 2026-12-17 (recon/nyscef_search_elements.json): two buttons
+    # named btnSubmit exist (Case Search "Search" and "Narrow Results Search");
+    # they differ by aria-label. Narrow to the Case Search button by aria-label
+    # to avoid a Playwright strict-mode violation at submit time.
+    case_search_submit: button[name='btnSubmit'][aria-label='Search by case number search']
+    document_link: 'table[summary="all documents for case"] a[href^="ViewDocument?docIndex="]'
+    result_link: 'table[summary="all the cases found for the selected criteria"] tbody
+      td a'
+timeouts_ms:
+  action: 15000
+  download: 60000
+  navigation: 30000
+urls:
+  case_search: https://iapps.courts.state.ny.us/nyscef/CaseSearch
+  handdowns: https://www.nycourts.gov/courts/ad2/handdowns.shtml

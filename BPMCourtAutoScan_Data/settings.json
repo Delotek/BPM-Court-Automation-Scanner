@@ -1,0 +1,9 @@
+{
+  "output_dir": "A:\\Projects\\bpm_court_autoscan\\BPMCourtAutoScan_Data\\collect\\NY_AD2",
+  "log_dir": "A:\\Projects\\bpm_court_autoscan\\BPMCourtAutoScan_Data\\logs",
+  "browser_channel": "chrome",
+  "browser_executable": "",
+  "last_court": "NY_AD2",
+  "last_month": "",
+  "check_updates_on_launch": false
+}

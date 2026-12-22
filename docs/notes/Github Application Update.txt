@@ -1,0 +1,92 @@
+Yes—once the smaller build is finished and tested, you just commit the updated `.spec` / build changes and update GitHub.
+
+Here is the exact sequence (or you can give the prompt below to Claude Code to do it in one shot):
+
+### 1. Commit & Push the Optimized Build Config
+
+Only your updated `BPMCourtAutoScan.spec` (and any doc note) goes into Git—never the `.exe` itself:
+
+```powershell
+git add -A
+git commit -m "v1.0.1: optimize PyInstaller spec to reduce standalone exe size"
+git push origin main
+
+```
+
+### 2. Publish the Smaller `.exe` as `v1.0.1`
+
+Bumping to **`v1.0.1`** is cleaner than overwriting `v1.0.0`, and it also lets you verify your in-app **`UpdateBanner` / Check for Updates** button works live:
+
+```powershell
+git tag -a v1.0.1 -m "BPM Court AutoScan v1.0.1 (smaller standalone exe)"
+git push origin v1.0.1
+
+```
+
+Then upload the new smaller `dist\BPMCourtAutoScan.exe` to the **`v1.0.1`** GitHub Release (via the GitHub REST API or drag-and-drop on GitHub → Releases).
+
+---
+
+### Ready-to-Paste Prompt for Claude Code
+
+```markdown
+### Initialize & Publish First `BPMCourtAutoScan` Release (`v1.0.0`)
+
+There are no existing tags or releases in this repository yet. Please publish the initial **`v1.0.0`** release cleanly:
+
+1. **Set Baseline Version:** Confirm `__version__` in `bpm_court_autoscan/__init__.py` is `"1.0.0"` (update it if it isn't).
+2. **Verify & Document:**
+   - Run `python -m compileall -q bpm_court_autoscan` and `python -m pytest -q`.
+   - Update `docs/PROJECT_STATUS.md` with the final standalone `.exe` size.
+3. **Commit & Push:**
+   - Verify `git ls-files -ci --exclude-standard` is empty.
+   - Commit and push `main` with message: `v1.0.0: initial standalone release`
+4. **Create Tag & Publish Release:**
+   - Create and push the first annotated tag:
+     `git tag -a v1.0.0 -m "BPM Court AutoScan v1.0.0"`
+     `git push origin v1.0.0`
+   - Using the GitHub REST API (with git's stored credential), create the **`v1.0.0`** GitHub Release marked as **Latest**, upload `dist\BPMCourtAutoScan.exe`, and set release notes to:
+     `"Initial production release (v1.0.0). Download BPMCourtAutoScan.exe and double-click to run."`
+5. **Report:** Share the release URL, direct download link, and final `.exe` file size.
+
+```
+----------------------------------------------------------------------------------------------------------
+
+### Publish New Release (Auto-Version & Keep Existing Releases Untouched)
+
+Inspect all changes since the latest git tag, decide the appropriate new version number, and publish this update as a **new** GitHub Release without editing, overwriting, or deleting any previous releases:
+
+1. **Determine Version & Summary Automatically:**
+   - Check the current `__version__` in `bpm_court_autoscan/__init__.py` and run `git log <latest_tag>..HEAD --oneline` plus `git status` / `git diff` to review all changes.
+   - Choose the next version using Semantic Versioning:
+     - **Patch (`x.y.Z`)** for bug fixes, path/config tweaks, small UI polish, or build/size optimizations.
+     - **Minor (`x.Y.0`)** for new features, new dialogs/tabs, or noticeable workflow additions.
+     - **Major (`X.0.0`)** for breaking changes or major overhauls.
+   - Draft a concise commit summary and user-friendly "What's New" bullet points based on the actual changes.
+2. **Bump Version:** Update `__version__` in `bpm_court_autoscan/__init__.py` to the chosen version.
+3. **Verify & Document:**
+   - Run `python -m compileall -q bpm_court_autoscan` and `python -m pytest -q` to verify nothing broke.
+   - Update `docs/PROJECT_STATUS.md` (and `docs/GUI_MAP.md` / NY Workflow Guide if UI or steps changed).
+4. **Rebuild:** Run `build_app.bat` to update `BUILD_DATE` and rebuild the standalone `dist\BPMCourtAutoScan.exe`.
+5. **Commit & Push:**
+   - Verify `git ls-files -ci --exclude-standard` is empty.
+   - Commit all changes (`v<CHOSEN_VERSION>: <AUTO_SUMMARY>`) and push `main`.
+6. **Tag & Publish New GitHub Release:**
+   - Create and push a new annotated tag `v<CHOSEN_VERSION>`.
+   - Using the GitHub REST API (with git's stored credential), create a **new** GitHub Release for `v<CHOSEN_VERSION>` marked as **Latest**, upload `dist\BPMCourtAutoScan.exe`, and attach the auto-generated "What's New" release notes.
+7. **Report:** Share the chosen version and why you picked it, the release URL, the direct download link, and the final `.exe` size.
+
+----------------------------------------------------------------------------------------------------
+
+### Publish New Release `v<NEW_VERSION>` (Keep Existing Releases Untouched)
+
+Leave all previous GitHub Releases untouched and publish this update as a **new** release:
+
+1. Bump `__version__` in `bpm_court_autoscan/__init__.py` to `"<NEW_VERSION>"`.
+2. Run `python -m compileall -q bpm_court_autoscan` and `python -m pytest -q` to verify nothing broke.
+3. Update `docs/PROJECT_STATUS.md` (and `docs/GUI_MAP.md` / NY Workflow Guide if UI or steps changed).
+4. Rebuild the standalone `.exe` via `build_app.bat` (updates `BUILD_DATE` and `dist\BPMCourtAutoScan.exe`).
+5. Verify `git ls-files -ci --exclude-standard` is empty, commit all changes (`v<NEW_VERSION>: <SUMMARY>`), and push `main`.
+6. Create and push a new tag `v<NEW_VERSION>`.
+7. Using the GitHub REST API (with git's stored credential), create a **new** GitHub Release for `v<NEW_VERSION>` marked as **Latest**, upload `dist\BPMCourtAutoScan.exe`, and include concise "What's New" release notes.
+8. Confirm the final download URL and `.exe` size.

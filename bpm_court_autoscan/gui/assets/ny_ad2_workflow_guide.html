@@ -1,0 +1,1561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="dark" />
+  <title>NY Workflow Guide — BPM Court AutoScan</title>
+  <style>
+    /* =========================================================================
+       DARK APP DOCS THEME (100% self-contained offline stylesheet)
+       ========================================================================= */
+    :root {
+      color-scheme: dark;
+
+      --font-sans: "Segoe UI", -apple-system, BlinkMacSystemFont, Roboto, "Helvetica Neue", Arial, sans-serif;
+      --font-mono: "Cascadia Code", Consolas, ui-monospace, SFMono-Regular, Menlo, Monaco, monospace;
+
+      --canvas-bg: #11161b;
+      --toolbar-bg: rgba(22, 28, 34, 0.96);
+      --toolbar-border: #2a3441;
+      --sheet-bg: #1f2730;
+      --sheet-border: #2f3a47;
+      --sheet-shadow: 0 18px 42px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.03);
+
+      --text-primary: #f8fafc;
+      --text-body: #e2e8f0;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+
+      --accent: #10b981;
+      --accent-soft: rgba(16, 185, 129, 0.14);
+      --accent-border: rgba(52, 211, 153, 0.35);
+      --accent-text: #6ee7b7;
+
+      --surface-subtle: #182028;
+      --surface-muted: #151c23;
+      --border-subtle: #2f3a47;
+      --border-strong: #3e4c5c;
+
+      --callout-info-bg: rgba(16, 185, 129, 0.09);
+      --callout-info-border: #10b981;
+      --callout-warn-bg: rgba(245, 158, 11, 0.10);
+      --callout-warn-border: #f59e0b;
+      --callout-warn-text: #fcd34d;
+      --callout-tip-bg: rgba(52, 211, 153, 0.10);
+      --callout-tip-border: #34d399;
+      --callout-tip-text: #6ee7b7;
+
+      --code-bg: #151b22;
+      --code-border: #2f3a47;
+      --code-text: #e2e8f0;
+
+      --kbd-bg: #161c22;
+      --kbd-border: #475569;
+      --kbd-shadow: 0 2px 0 #0f1419;
+
+      --py-bg: rgba(99, 102, 241, 0.15);
+      --py-border: rgba(129, 140, 248, 0.4);
+      --py-text: #c7d2fe;
+
+      --scrollbar-thumb: #3e4c5c;
+      --scrollbar-track: #151c23;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      font-family: var(--font-sans);
+      background-color: var(--canvas-bg);
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    }
+
+    body {
+      margin: 0;
+      padding: 0;
+      background-color: var(--canvas-bg);
+      color: var(--text-body);
+      font-size: 14px;
+      line-height: 1.62;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    h1, h2, h3, p, ul, ol, pre {
+      margin: 0;
+    }
+
+    svg {
+      display: block;
+      flex-shrink: 0;
+    }
+
+    button {
+      font-family: inherit;
+    }
+
+    a {
+      color: var(--accent-text);
+    }
+
+    .font-mono-code {
+      font-family: var(--font-mono);
+    }
+
+    /* =========================================================================
+       TOP STICKY TOOLBAR
+       ========================================================================= */
+    .top-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      width: 100%;
+      background: var(--toolbar-bg);
+      border-bottom: 1px solid var(--toolbar-border);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+
+    .toolbar-inner {
+      max-width: 890px;
+      margin: 0 auto;
+      padding: 10px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .brand-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 8px;
+      background: linear-gradient(135deg, #0f766e, #166534);
+      color: #ffffff;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+    }
+
+    .brand-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text-primary);
+      line-height: 1.2;
+    }
+
+    .brand-sub {
+      font-size: 11px;
+      color: var(--text-muted);
+      line-height: 1.2;
+    }
+
+    .toolbar-badge {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--accent-text);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      padding: 4px 10px;
+      border-radius: 9999px;
+      white-space: nowrap;
+    }
+
+    /* =========================================================================
+       MAIN PAGE LAYOUT (CENTERED SINGLE-COLUMN DOCUMENT SHEET)
+       ========================================================================= */
+    .page-wrap {
+      max-width: 890px;
+      margin: 0 auto;
+      padding: 24px 20px 36px;
+    }
+
+    .doc-main {
+      width: 100%;
+      display: flex;
+      justify-content: center;
+      min-width: 0;
+    }
+
+    .doc-sheet {
+      width: 100%;
+      max-width: 850px;
+      background: var(--sheet-bg);
+      border: 1px solid var(--sheet-border);
+      box-shadow: var(--sheet-shadow);
+      border-radius: 12px;
+      padding: 36px 40px 40px;
+      color: var(--text-body);
+    }
+
+    @media (max-width: 640px) {
+      .doc-sheet {
+        padding: 24px 18px;
+      }
+    }
+
+    /* =========================================================================
+       HEADER / MASTHEAD
+       ========================================================================= */
+    .doc-header {
+      padding-bottom: 22px;
+      margin-bottom: 24px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .header-meta-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-bottom: 10px;
+    }
+
+    .kicker {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--accent);
+    }
+
+    .chip-muted {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 5px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+    }
+
+    .doc-title {
+      font-size: 32px;
+      font-weight: 800;
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+      color: var(--text-primary);
+      margin-bottom: 12px;
+    }
+
+    .scope-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 14px;
+      font-size: 12px;
+    }
+
+    .scope-badge-accent {
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      color: var(--accent-text);
+    }
+
+    .scope-badge {
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+    }
+
+    .scope-badge-mono {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      padding: 4px 10px;
+      border-radius: 6px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-muted);
+    }
+
+    .intro-text {
+      font-size: 14.5px;
+      line-height: 1.6;
+      color: var(--text-body);
+      margin-bottom: 14px;
+    }
+
+    .sync-strip {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 12px;
+      padding: 10px 14px;
+      border-radius: 8px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+    }
+
+    .sync-strip svg {
+      color: var(--accent);
+      margin-top: 2px;
+    }
+
+    /* =========================================================================
+       SHARED SECTION, GRID, CARD, CALLOUT & CODE ELEMENTS
+       ========================================================================= */
+    .step-section {
+      scroll-margin-top: 84px;
+      margin-bottom: 28px;
+    }
+
+    .step-section.with-divider {
+      padding-top: 22px;
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .step-pill {
+      display: inline-flex;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--accent-text);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      padding: 2px 9px;
+      border-radius: 9999px;
+      margin-bottom: 7px;
+    }
+
+    .section-title {
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      color: var(--text-primary);
+      margin-bottom: 12px;
+    }
+
+    .sub-heading {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      margin-bottom: 8px;
+    }
+
+    .grid-2, .grid-3, .grid-4 {
+      display: grid;
+      gap: 10px;
+    }
+
+    .grid-2 {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .grid-3 {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .grid-4 {
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+    }
+
+    @media (max-width: 720px) {
+      .grid-4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .grid-3, .grid-2 {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    .card-subtle {
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      border-radius: 9px;
+      padding: 12px 14px;
+    }
+
+    .card-sheet {
+      background: var(--sheet-bg);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 12px;
+    }
+
+    .pipeline-head {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 4px;
+    }
+
+    .circle-num {
+      width: 20px;
+      height: 20px;
+      border-radius: 9999px;
+      background: var(--accent);
+      color: #062119;
+      font-size: 11px;
+      font-weight: 800;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+    }
+
+    .circle-num-soft {
+      width: 22px;
+      height: 22px;
+      border-radius: 9999px;
+      background: var(--accent-soft);
+      color: var(--accent-text);
+      border: 1px solid var(--accent-border);
+      font-size: 11.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+
+    .num-list {
+      list-style: none;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      margin-bottom: 16px;
+    }
+
+    .num-list li {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      font-size: 13.8px;
+    }
+
+    .bullet-list {
+      list-style: disc;
+      padding-left: 20px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 13.6px;
+      margin-bottom: 14px;
+    }
+
+    .bullet-list-plain {
+      list-style: none;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      font-size: 13px;
+      color: var(--text-body);
+    }
+
+    .inline-code {
+      font-family: var(--font-mono);
+      font-size: 0.85em;
+      background: var(--code-bg);
+      border: 1px solid var(--code-border);
+      color: var(--code-text);
+      padding: 1px 5px;
+      border-radius: 4px;
+      word-break: break-word;
+    }
+
+    /* Dynamic Python binding pill */
+    .py-binding {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-family: var(--font-mono);
+      font-size: 0.8em;
+      font-weight: 500;
+      background: var(--py-bg);
+      border: 1px solid var(--py-border);
+      color: var(--py-text);
+      padding: 1px 8px;
+      border-radius: 9999px;
+      white-space: nowrap;
+      vertical-align: middle;
+    }
+
+    .py-binding .py-src {
+      font-family: var(--font-sans);
+      font-size: 0.85em;
+      opacity: 0.78;
+      border-left: 1px solid var(--py-border);
+      padding-left: 5px;
+    }
+
+    /* Status Badges */
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      padding: 1px 7px;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      vertical-align: middle;
+    }
+
+    .status-not-found {
+      background: rgba(100, 116, 139, 0.16);
+      color: #cbd5e1;
+      border-color: rgba(148, 163, 184, 0.35);
+    }
+
+    .status-no-brief {
+      background: rgba(59, 130, 246, 0.14);
+      color: #93c5fd;
+      border-color: rgba(96, 165, 250, 0.32);
+    }
+
+    .status-error {
+      background: rgba(239, 68, 68, 0.14);
+      color: #fca5a5;
+      border-color: rgba(248, 113, 113, 0.32);
+    }
+
+    .status-collision {
+      background: rgba(245, 158, 11, 0.14);
+      color: #fcd34d;
+      border-color: rgba(251, 191, 36, 0.35);
+    }
+
+    .status-todo {
+      background: rgba(139, 92, 246, 0.14);
+      color: #c4b5fd;
+      border-color: rgba(167, 139, 250, 0.35);
+    }
+
+    /* Keycap */
+    kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 600;
+      min-width: 24px;
+      padding: 2px 7px;
+      border-radius: 5px;
+      background: var(--kbd-bg);
+      border: 1px solid var(--kbd-border);
+      box-shadow: var(--kbd-shadow);
+      color: var(--text-primary);
+      line-height: 1.25;
+    }
+
+    /* Source Rows */
+    .sources-box {
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--surface-subtle);
+    }
+
+    .source-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 12px 15px;
+    }
+
+    .source-row + .source-row {
+      border-top: 1px solid var(--border-subtle);
+    }
+
+    .source-label {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-primary);
+      margin-bottom: 2px;
+    }
+
+    .source-url {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--accent-text);
+      text-decoration: underline;
+      text-underline-offset: 2px;
+      word-break: break-all;
+    }
+
+    .copy-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 5px 10px;
+      border-radius: 6px;
+      background: var(--sheet-bg);
+      border: 1px solid var(--border-strong);
+      color: var(--text-secondary);
+      cursor: pointer;
+      white-space: nowrap;
+    }
+
+    .copy-btn:hover {
+      color: var(--text-primary);
+      border-color: var(--accent);
+    }
+
+    /* Callouts */
+    .callout {
+      border-left: 4px solid var(--callout-info-border);
+      background: var(--callout-info-bg);
+      border-radius: 0 10px 10px 0;
+      padding: 13px 16px;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    .callout-warn {
+      border-left-color: var(--callout-warn-border);
+      background: var(--callout-warn-bg);
+    }
+
+    .callout-tip {
+      border-left-color: var(--callout-tip-border);
+      background: var(--callout-tip-bg);
+    }
+
+    .callout-title {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--accent-text);
+      margin-bottom: 6px;
+    }
+
+    .callout-warn .callout-title {
+      color: var(--callout-warn-text);
+    }
+
+    .callout-tip .callout-title {
+      color: var(--callout-tip-text);
+    }
+
+    .callout .bullet-list {
+      margin-bottom: 0;
+      font-size: 13px;
+    }
+
+    /* Format Highlight Box */
+    .format-box {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 12px;
+      padding: 11px 14px;
+      border-radius: 9px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border-subtle);
+      margin-bottom: 14px;
+    }
+
+    .docket-sample {
+      font-family: var(--font-mono);
+      font-size: 15px;
+      font-weight: 700;
+      padding: 4px 12px;
+      border-radius: 6px;
+      background: var(--sheet-bg);
+      border: 1px solid var(--accent-border);
+      color: var(--accent-text);
+      white-space: nowrap;
+    }
+
+    /* Tables */
+    .table-wrap {
+      border: 1px solid var(--border-subtle);
+      border-radius: 10px;
+      overflow-x: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    }
+
+    .doc-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    .doc-table th {
+      text-align: left;
+      font-size: 10.5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-muted);
+      background: var(--surface-subtle);
+      padding: 9px 13px;
+      border-bottom: 1px solid var(--border-strong);
+    }
+
+    .doc-table td {
+      padding: 10px 13px;
+      border-bottom: 1px solid var(--border-subtle);
+      vertical-align: top;
+      color: var(--text-body);
+    }
+
+    .doc-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    .doc-table tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    /* Folder tree */
+    .tree-pre {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      line-height: 1.65;
+      padding: 14px 16px;
+      border-radius: 10px;
+      background: var(--code-bg);
+      border: 1px solid var(--code-border);
+      color: var(--code-text);
+      overflow-x: auto;
+      scrollbar-width: thin;
+      scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+    }
+
+    /* Target Document Cards */
+    .target-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 8px;
+      margin-bottom: 9px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .target-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent-text);
+    }
+
+    .count-pill {
+      font-family: var(--font-mono);
+      font-size: 10.5px;
+      font-weight: 700;
+      padding: 1px 8px;
+      border-radius: 9999px;
+      background: var(--accent-soft);
+      color: var(--accent-text);
+    }
+
+    /* Footer */
+    .doc-footer {
+      padding-top: 16px;
+      margin-top: 26px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-size: 11px;
+      color: var(--text-muted);
+    }
+
+    /* Small utility helpers */
+    .mt-2 { margin-top: 8px; }
+    .mb-3 { margin-bottom: 12px; }
+    .mb-4 { margin-bottom: 16px; }
+    .mb-6 { margin-bottom: 24px; }
+    .text-strong { font-weight: 600; color: var(--text-primary); }
+    .text-sm-sec { font-size: 12.5px; color: var(--text-secondary); }
+    .text-xs-sec { font-size: 12px; color: var(--text-secondary); line-height: 1.45; }
+    .text-xs-mut { font-size: 11.5px; color: var(--text-muted); line-height: 1.5; }
+    .text-warn-head { color: var(--callout-warn-text); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+    .text-ok-head { color: var(--accent-text); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; display: flex; align-items: center; gap: 6px; margin-bottom: 5px; }
+    .avoid-break { break-inside: avoid; page-break-inside: avoid; }
+
+    /* Copy toast */
+    #toast {
+      position: fixed;
+      bottom: 20px;
+      right: 20px;
+      background: #0f172a;
+      color: #f8fafc;
+      border: 1px solid var(--border-strong);
+      font-size: 12px;
+      font-weight: 500;
+      padding: 8px 14px;
+      border-radius: 8px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.45);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: all 0.2s ease;
+      z-index: 100;
+    }
+
+    #toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* =========================================================================
+       PRINT / EXPORT PDF (clean white US Letter for readability & ink saving)
+       ========================================================================= */
+    @media print {
+      @page {
+        size: letter;
+        margin: 0.5in;
+      }
+
+      :root {
+        color-scheme: light;
+        --sheet-bg: #ffffff;
+        --sheet-border: #e2e8f0;
+        --text-primary: #0f172a;
+        --text-body: #1e293b;
+        --text-secondary: #475569;
+        --text-muted: #64748b;
+        --accent: #0f766e;
+        --accent-soft: #ecfdf5;
+        --accent-border: #99f6e4;
+        --accent-text: #115e59;
+        --surface-subtle: #f8fafc;
+        --surface-muted: #f1f5f9;
+        --border-subtle: #e2e8f0;
+        --border-strong: #cbd5e1;
+        --callout-info-bg: #f0fdfa;
+        --callout-warn-bg: #fffbeb;
+        --callout-warn-text: #92400e;
+        --callout-tip-bg: #f0fdf4;
+        --callout-tip-text: #166534;
+        --code-bg: #f1f5f9;
+        --code-border: #e2e8f0;
+        --code-text: #0f172a;
+        --py-bg: #eef2ff;
+        --py-border: #c7d2fe;
+        --py-text: #3730a3;
+        --kbd-bg: #ffffff;
+        --kbd-border: #cbd5e1;
+        --kbd-shadow: none;
+      }
+
+      html, body {
+        background: #ffffff !important;
+        color: #1e293b !important;
+        font-size: 9.6pt !important;
+        line-height: 1.5 !important;
+      }
+
+      .no-print,
+      .top-toolbar {
+        display: none !important;
+      }
+
+      .page-wrap {
+        display: block !important;
+        max-width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+
+      .doc-sheet {
+        box-shadow: none !important;
+        border: none !important;
+        border-radius: 0 !important;
+        padding: 0 !important;
+        max-width: 100% !important;
+      }
+
+      .circle-num {
+        color: #ffffff !important;
+      }
+
+      .status-not-found {
+        background: rgba(100, 116, 139, 0.12) !important;
+        color: #475569 !important;
+        border-color: rgba(100, 116, 139, 0.28) !important;
+      }
+
+      .status-no-brief {
+        background: rgba(59, 130, 246, 0.1) !important;
+        color: #1d4ed8 !important;
+        border-color: rgba(59, 130, 246, 0.25) !important;
+      }
+
+      .status-error {
+        background: rgba(239, 68, 68, 0.1) !important;
+        color: #b91c1c !important;
+        border-color: rgba(239, 68, 68, 0.25) !important;
+      }
+
+      .status-collision {
+        background: rgba(245, 158, 11, 0.13) !important;
+        color: #b45309 !important;
+        border-color: rgba(245, 158, 11, 0.32) !important;
+      }
+
+      .status-todo {
+        background: rgba(139, 92, 246, 0.1) !important;
+        color: #6d28d9 !important;
+        border-color: rgba(139, 92, 246, 0.28) !important;
+      }
+
+      .avoid-break,
+      section,
+      .callout,
+      .doc-table tr {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+
+      a {
+        text-decoration: none !important;
+        color: #0f766e !important;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- SLIM STICKY TOOLBAR -->
+  <header class="top-toolbar no-print">
+    <div class="toolbar-inner">
+      <div class="brand">
+        <span class="brand-icon">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <line x1="8" y1="13" x2="16" y2="13"/>
+            <line x1="8" y1="17" x2="13" y2="17"/>
+          </svg>
+        </span>
+        <div>
+          <div class="brand-title">NY Workflow Guide</div>
+          <div class="brand-sub">BPM Court AutoScan · AD2 (NYSCEF)</div>
+        </div>
+      </div>
+
+      <span class="toolbar-badge">Collection-Only</span>
+    </div>
+  </header>
+
+  <!-- MAIN CONTENT WRAP -->
+  <div class="page-wrap">
+
+    <!-- DOCUMENT SHEET -->
+    <main class="doc-main">
+      <article id="guide-document" class="doc-sheet">
+
+        <!-- DOCUMENT HEADER -->
+        <header class="doc-header">
+          <div class="header-meta-row">
+            <span class="kicker">BPM Court AutoScan &nbsp;·&nbsp; Workflow &amp; Compliance Guide</span>
+            <span class="chip-muted">Collection-Only</span>
+          </div>
+
+          <h1 class="doc-title">NY Workflow Guide</h1>
+
+          <div class="scope-row">
+            <span class="scope-badge-accent">New York — AD2 (NYSCEF)</span>
+            <span class="scope-badge">Source: NY Supreme - 2nd Dept Manual Download Job Aid (.docx)</span>
+            <span class="scope-badge-mono">rules.py · docket_list.py · motion_list.py · config/ny_ad2.yaml</span>
+          </div>
+
+          <p class="intro-text">
+            This guide combines the NY Supreme Court, Appellate Division, 2nd Department Manual Download Job Aid
+            with BPM Court AutoScan's live collection rules. It applies only to the
+            <strong>New York — AD2 (NYSCEF)</strong> court.
+          </p>
+
+          <div class="sync-strip">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+              <path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+              <path d="M16 16h5v5"/>
+            </svg>
+            <span>
+              <strong class="text-strong">Keep in sync:</strong>
+              any change to NY AD2 scraping, matching rules, URLs, or download handling must update this guide in the same commit.
+            </span>
+          </div>
+        </header>
+
+        <!-- AT-A-GLANCE WORKFLOW PIPELINE -->
+        <div class="avoid-break mb-6">
+          <div class="sub-heading">At-a-Glance Workflow Pipeline</div>
+          <div class="grid-4">
+            <div class="card-subtle">
+              <div class="pipeline-head">
+                <span class="circle-num">1</span>
+                <span class="text-strong" style="font-size:12px;">Handdowns &amp; Cache</span>
+              </div>
+              <p class="text-xs-sec">Connect refreshes all months locally</p>
+            </div>
+            <div class="card-subtle">
+              <div class="pipeline-head">
+                <span class="circle-num">2</span>
+                <span class="text-strong" style="font-size:12px;">Docket Extraction</span>
+              </div>
+              <p class="text-xs-sec">Select rows &amp; Scan (<span class="font-mono-code"><strong>Ctrl+R</strong></span>)</p>
+            </div>
+            <div class="card-subtle">
+              <div class="pipeline-head">
+                <span class="circle-num">3</span>
+                <span class="text-strong" style="font-size:12px;">NYSCEF Case Search</span>
+              </div>
+              <p class="text-xs-sec">County filter + human verification</p>
+            </div>
+            <div class="card-subtle">
+              <div class="pipeline-head">
+                <span class="circle-num">4</span>
+                <span class="text-strong" style="font-size:12px;">Match &amp; Save Flat</span>
+              </div>
+              <p class="text-xs-sec"><span class="font-mono-code"><strong>%PDF</strong></span> check &amp; original filenames</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- SECTION 0: OFFICIAL SOURCES -->
+        <section id="sec-sources" class="step-section">
+          <div class="step-pill">Section 0 · Reference</div>
+          <h2 class="section-title">Official Sources</h2>
+          <div class="sources-box">
+            <div class="source-row">
+              <div>
+                <div class="source-label">Handdowns / motion lists</div>
+                <a class="source-url" href="https://www.nycourts.gov/courts/ad2/handdowns.shtml" target="_blank" rel="noopener noreferrer">
+                  https://www.nycourts.gov/courts/ad2/handdowns.shtml
+                </a>
+              </div>
+              <button class="copy-btn no-print" onclick="copyText('https://www.nycourts.gov/courts/ad2/handdowns.shtml', 'Handdowns URL copied')">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                </svg>
+                Copy URL
+              </button>
+            </div>
+            <div class="source-row">
+              <div>
+                <div class="source-label">NYSCEF CaseSearch</div>
+                <a class="source-url" href="https://iapps.courts.state.ny.us/nyscef/CaseSearch" target="_blank" rel="noopener noreferrer">
+                  https://iapps.courts.state.ny.us/nyscef/CaseSearch
+                </a>
+              </div>
+              <button class="copy-btn no-print" onclick="copyText('https://iapps.courts.state.ny.us/nyscef/CaseSearch', 'NYSCEF URL copied')">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                  <rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                </svg>
+                Copy URL
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION 1: STEP 1 -->
+        <section id="sec-step1" class="step-section with-divider">
+          <div class="step-pill">Step 1 of 4</div>
+          <h2 class="section-title">Handdowns calendar and month selection</h2>
+
+          <p class="mb-4" style="font-size:13.8px;">
+            <strong class="text-strong">Manual reference:</strong> Motion lists live at
+            <a class="inline-code" href="https://www.nycourts.gov/courts/ad2/handdowns.shtml" target="_blank" rel="noopener noreferrer">https://www.nycourts.gov/courts/ad2/handdowns.shtml</a>.
+            Download the motion list from the link provided and proceed accordingly.
+          </p>
+
+          <div class="sub-heading">Connecting &amp; selecting a month</div>
+          <ol class="num-list">
+            <li><span class="circle-num-soft">1</span><span>Select <strong>New York — AD2 (NYSCEF)</strong> as the court.</span></li>
+            <li><span class="circle-num-soft">2</span><span>Click <strong>Connect</strong> — this is the <strong>only</strong> button that fetches the handdowns month list (opening the app or selecting a court makes no network request).</span></li>
+            <li><span class="circle-num-soft">3</span><span>Pick the assigned month and year. After Connect, the dropdown stays at <span class="inline-code">Select Month &amp; Year</span>, and the document table remains empty until a month is chosen.</span></li>
+          </ol>
+
+          <div class="card-subtle avoid-break mb-4">
+            <p class="mb-3" style="font-size:13.2px;">
+              <strong class="text-strong">Every Connect refreshes every available month</strong>
+              <span class="text-sm-sec">
+                over the same connected browser and <strong>REPLACES</strong> each month's stored entries in
+                <span class="inline-code">NY_AD2_&lt;YYYY-MM&gt;.json</span>.
+              </span>
+            </p>
+            <div class="grid-2">
+              <div class="card-sheet">
+                <div class="text-warn-head">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6m5 0V4h4v2"/>
+                  </svg>
+                  Replaced / Dropped
+                </div>
+                <p style="font-size:12.8px;">Documents no longer on the live site are dropped from the cache (with a notice).</p>
+              </div>
+              <div class="card-sheet">
+                <div class="text-ok-head">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+                  </svg>
+                  Preserved
+                </div>
+                <p style="font-size:12.8px;">Per-document status of still-listed documents, all per-docket scan results, and all done flags remain intact.</p>
+              </div>
+            </div>
+          </div>
+
+          <ul class="bullet-list">
+            <li><strong>Complete status:</strong> A month is marked complete when its listing request succeeds without error, regardless of how many motion or decision documents are found (a month may legitimately have only one kind or zero documents).</li>
+            <li><strong>If refresh fails:</strong> No state file is touched and the previous cache remains intact.</li>
+          </ul>
+
+          <div class="callout">
+            <div class="callout-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/>
+              </svg>
+              Local-First Loading
+            </div>
+            <ul class="bullet-list">
+              <li>Choosing a month <strong>always loads from local storage</strong> and never opens a browser (saved months open instantly with a notice if background retrieval is incomplete; unsaved months ask you to connect and complete background retrieval first).</li>
+              <li>At app startup, the dropdown populates from cached months on disk — no browser or network call.</li>
+              <li>Loading a month only lists handdown documents — <strong>no PDFs are downloaded at this stage</strong>.</li>
+            </ul>
+          </div>
+        </section>
+
+        <!-- SECTION 2: STEP 2 -->
+        <section id="sec-step2" class="step-section with-divider">
+          <div class="step-pill">Step 2 of 4</div>
+          <h2 class="section-title">Docket number extraction</h2>
+
+          <ul class="bullet-list">
+            <li>On the handdowns calendar, open the decision / motion list for the assigned day.</li>
+            <li>In AutoScan's left table, select specific dates/documents (multi-select with <kbd>Ctrl</kbd>+<strong>click</strong> / <kbd>Shift</kbd>+<strong>click</strong>), then click <strong>Scan &amp; Download</strong> (<kbd>Ctrl</kbd>+<kbd>R</kbd>) — <strong>only selected documents are scanned</strong>.</li>
+            <li>The parser automatically extracts, normalizes, and deduplicates docket numbers while skipping non-docket rows.</li>
+          </ul>
+
+          <div class="format-box avoid-break">
+            <span class="docket-sample">2024-01234</span>
+            <p class="text-sm-sec" style="flex:1;min-width:220px;">
+              <strong class="text-strong">Example format:</strong>
+              4-digit year, hyphen, 4–6 digits; trailing <span class="inline-code">+1</span> / <span class="inline-code">+2</span> excluded — normalized per <span class="inline-code">docket_list.py</span>.
+            </p>
+          </div>
+
+          <div class="callout callout-warn">
+            <div class="callout-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/>
+                <line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/>
+              </svg>
+              Later Check Logging
+            </div>
+            <ul class="bullet-list">
+              <li>Row with <strong>no readable docket number</strong> → logged as an error for later check (never silently dropped).</li>
+              <li>PDF of <strong>scanned images with no readable text</strong> → logged for later check.</li>
+            </ul>
+          </div>
+        </section>
+
+        <!-- SECTION 3: STEP 3 -->
+        <section id="sec-step3" class="step-section with-divider">
+          <div class="step-pill">Step 3 of 4</div>
+          <h2 class="section-title">NYSCEF case search and verification</h2>
+
+          <ol class="num-list">
+            <li><span class="circle-num-soft">1</span><span>Search each docket at <a class="inline-code" href="https://iapps.courts.state.ny.us/nyscef/CaseSearch" target="_blank" rel="noopener noreferrer">https://iapps.courts.state.ny.us/nyscef/CaseSearch</a>.</span></li>
+            <li><span class="circle-num-soft">2</span><span>Before searching, set <span class="inline-code">Narrow Your Results &gt; County</span> to <strong><span class="inline-code">Appellate Division - 2nd Dept</span></strong>.</span></li>
+            <li><span class="circle-num-soft">3</span><span>Click the result whose <strong>Case #</strong> matches the searched docket. If no result matches, it is logged as <span class="status-badge status-not-found">NOT_FOUND</span> for later check instead of opening a wrong case.</span></li>
+          </ol>
+
+          <div class="avoid-break mb-4">
+            <div class="sub-heading">Explicit waits (no fixed sleeps)</div>
+            <div class="grid-2">
+              <div class="card-subtle" style="font-size:12.8px;">
+                <strong class="text-strong">After search submit</strong> → waits for the <strong>Case Search Results</strong> page to render (verified results table or <span class="inline-code">"no cases found"</span> message) before looking for the docket link.
+              </div>
+              <div class="card-subtle" style="font-size:12.8px;">
+                <strong class="text-strong">After clicking Case #</strong> → waits for the <strong>Document List</strong> page (document rows or <span class="inline-code">"Return to Search Results"</span> link) before matching any document.
+              </div>
+            </div>
+          </div>
+
+          <div class="callout callout-warn mb-4">
+            <div class="callout-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+              </svg>
+              Human-in-the-Loop Security Verification (CAPTCHA / Cloudflare)
+            </div>
+            <ul class="bullet-list">
+              <li>Hidden passive <strong>hCaptcha</strong> widget on Case Search is ignored — only a rendered, on-screen challenge counts.</li>
+              <li>Complete any visible prompt <strong>yourself</strong> in the visible Chrome window. AutoScan <strong>never bypasses or inspects challenge responses</strong>.</li>
+              <li><strong>1-second polling checks</strong> for clearance: (1) page title no longer shows captcha, (2) no visible hCaptcha frame, (3) a NYSCEF search element is visible.</li>
+              <li>Once cleared, AutoScan gives the NYSCEF result a bounded time to render and <strong>retries the same docket immediately once</strong> without reloading or resubmitting.</li>
+              <li>If a challenge reappears on that docket again, the scan <strong>pauses cleanly</strong> instead of looping and leaves the docket retryable on the next run.</li>
+            </ul>
+          </div>
+
+          <div class="grid-3 avoid-break">
+            <div class="card-subtle">
+              <div class="sub-heading">Engine</div>
+              <div class="text-strong" style="font-size:13px;">Real Google Chrome via Playwright</div>
+              <div class="text-xs-sec mt-2">Only automation engine used</div>
+            </div>
+            <div class="card-subtle">
+              <div class="sub-heading">Session Profile</div>
+              <div style="font-size:12.2px;line-height:1.45;">
+                Persistent <span class="inline-code">chrome_profile</span> under <span class="inline-code">BPMCourtAutoScan_Data/logs</span> — keeps Cloudflare clearance cookies between runs; stays open after Connect until <strong>Disconnect</strong> or app close (does not guarantee NYSCEF accepts verification).
+              </div>
+            </div>
+            <div class="card-subtle">
+              <div class="sub-heading">Rate Limit</div>
+              <div class="font-mono-code" style="font-size:14.5px;font-weight:700;color:var(--accent-text);">3–8 sec pause</div>
+              <div class="text-xs-sec mt-2">Randomized between dockets</div>
+            </div>
+          </div>
+        </section>
+
+        <!-- SECTION 4: STEP 4 -->
+        <section id="sec-step4" class="step-section with-divider">
+          <div class="step-pill">Step 4 of 4</div>
+          <h2 class="section-title">Document matching, original filenames and delivery</h2>
+
+          <ul class="bullet-list">
+            <li>Target PDFs download automatically, without popups.</li>
+            <li>Inspects every document link <strong>case-insensitively</strong> against the full target list: all Briefs (including common phrasings like <span class="inline-code">'Brief for Appellant'</span>), PLEADINGS petitions, and target MOTIONS.</li>
+            <li><strong>Never fetched:</strong> rows marked <span class="inline-code">*** DELETED ***</span> are skipped; <span class="inline-code">'Confirmation Notice'</span> links in the <strong>Status</strong> column are never fetched.</li>
+          </ul>
+
+          <div class="avoid-break mb-4">
+            <div class="sub-heading">Two-Tier Download Pipeline</div>
+            <div class="grid-3">
+              <div class="card-subtle">
+                <div style="font-size:12px;font-weight:700;color:var(--accent-text);margin-bottom:4px;">Tier 1 — In-page browser fetch</div>
+                <p style="font-size:12.4px;line-height:1.48;">Uses the page's own fetch over the logged-in session (carries cookies &amp; fingerprint; no separate request leaves the browser). Body must begin with <span class="inline-code">%PDF</span> bytes.</p>
+              </div>
+              <div class="card-subtle">
+                <div style="font-size:12px;font-weight:700;color:var(--text-primary);margin-bottom:4px;">Tier 2 — Native click fallback</div>
+                <p style="font-size:12.4px;line-height:1.48;">If in-page fetch is blocked, clicks the link and captures the browser's native download (closes any extra tab; pauses cleanly if a security challenge appears).</p>
+              </div>
+              <div class="card-subtle">
+                <div style="font-size:12px;font-weight:700;color:var(--callout-warn-text);margin-bottom:4px;">Failure handling</div>
+                <p style="font-size:12.4px;line-height:1.48;">Anything that still does not yield PDF bytes is logged as an error for that file and the queue continues. A non-2xx response logs the request URL, current page URL, HTTP status, content-type, server, CF-Ray, and the first 500 bytes of the response body — a 403 is never assumed to be Cloudflare unless headers/body confirm it.</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="avoid-break mb-4">
+            <div class="sub-heading">Original Filename Preservation</div>
+            <div class="table-wrap">
+              <table class="doc-table">
+                <thead>
+                  <tr>
+                    <th style="width:26%;">Rule</th>
+                    <th>Behavior</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="text-strong">Primary header</td>
+                    <td>Verbatim from <span class="inline-code">Content-Disposition</span> (<span class="inline-code">filename="..."</span> and RFC 5987 <span class="inline-code">filename*=UTF-8''...</span>). Never renamed.</td>
+                  </tr>
+                  <tr>
+                    <td class="text-strong">Fallback path</td>
+                    <td>Browser's own native download filename.</td>
+                  </tr>
+                  <tr>
+                    <td class="text-strong">Last-resort fallback</td>
+                    <td><span class="inline-code">&lt;CASE_NUMBER&gt;_&lt;DOC_TITLE&gt;.pdf</span> — used <em>only</em> when the server returns an empty name, a UUID, or a bare generic (<span class="inline-code">document</span>, <span class="inline-code">download</span>, <span class="inline-code">file</span>).</td>
+                  </tr>
+                  <tr>
+                    <td class="text-strong">Duplicate / Collision</td>
+                    <td>Never overwrites! Saves as <span class="inline-code">&lt;name&gt; (1).pdf</span>, <span class="inline-code">(2).pdf</span>, ... (number before <span class="inline-code">.pdf</span>) and logs <span class="status-badge status-collision">COLLISION</span> for later check with both original and saved names.</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="avoid-break">
+            <div class="sub-heading">Output Folder Structure</div>
+            <pre class="tree-pre">output\   (configured in Settings; PDFs only)
+├── 12-11-2026_MOTION_LIST\            ← Handdown source listing folder
+│   ├── &lt;source listing&gt;.pdf           ← Source listing PDF
+│   └── &lt;server filename&gt;.pdf          ← Flat briefs (NEVER cases\&lt;docket&gt;\)
+└── &lt;server filename&gt;.pdf              ← Manual docket downloads (output root)</pre>
+            <p class="text-sm-sec mt-2">
+              Downloaded briefs remain in this local output folder; AutoScan <strong>does not copy them to a team share</strong>. Manually collected documents follow the separate SOP.
+            </p>
+          </div>
+        </section>
+
+        <!-- SECTION 5: TARGET DOCUMENTS -->
+        <section id="sec-targets" class="step-section with-divider">
+          <div class="step-pill">Section 5 · Scope</div>
+          <h2 class="section-title">Target Documents (Job Aid: List of Documents to Collect)</h2>
+
+          <div class="grid-3 avoid-break mb-3">
+            <div class="card-subtle">
+              <div class="target-head">
+                <span class="target-title">Briefs</span>
+                <span class="count-pill">8</span>
+              </div>
+              <ul class="bullet-list-plain">
+                <li>All kinds of Briefs</li>
+                <li>Appellant/Petitioner Brief</li>
+                <li>Appellee/Respondent Brief</li>
+                <li>Appellant Reply Brief</li>
+                <li>Amicus Brief</li>
+                <li>Cross-Appellant Brief</li>
+                <li>Supplemental Brief</li>
+                <li>Anders Brief</li>
+              </ul>
+            </div>
+
+            <div class="card-subtle">
+              <div class="target-head">
+                <span class="target-title">Pleadings</span>
+                <span class="count-pill">5</span>
+              </div>
+              <ul class="bullet-list-plain">
+                <li>Petition for Review</li>
+                <li>Petition for Rehearing</li>
+                <li>Petition for Writ of Mandamus</li>
+                <li>Petition for Writ of Certiorari</li>
+                <li>Petition for Writ of Habeas Corpus</li>
+              </ul>
+            </div>
+
+            <div class="card-subtle">
+              <div class="target-head">
+                <span class="target-title">Motions</span>
+                <span class="count-pill">3</span>
+              </div>
+              <ul class="bullet-list-plain">
+                <li>Motion for Rehearing</li>
+                <li>Motion for Review</li>
+                <li>Motion for Reconsideration</li>
+              </ul>
+            </div>
+          </div>
+
+          <p class="text-xs-mut">
+            Note: PLEADINGS and MOTIONS listed above are target documents. The default AutoScan matcher auto-downloads Briefs plus these PLEADINGS and MOTIONS when they appear in a scanned handdown document; other motion papers (Notice of Motion, affirmations, orders) are still excluded.
+          </p>
+        </section>
+
+        <!-- SECTION 6: LIVE AUTOSCAN RULES -->
+        <section id="sec-rules" class="step-section with-divider">
+          <div class="step-pill">Section 6 · Runtime Reference</div>
+          <h2 class="section-title">Live AutoScan Rules (Exact Reference Table)</h2>
+
+          <div class="table-wrap avoid-break">
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th style="width:27%;">Rule</th>
+                  <th>Exact Behavior &amp; Source</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <div class="text-strong">Brief matching</div>
+                    <div class="font-mono-code text-xs-mut">rules.py</div>
+                  </td>
+                  <td>
+                    Title matches only if it contains
+                    <span class="py-binding">DEFAULT_INCLUDE_ANY<span class="py-src">rules.py</span></span>
+                    (live runtime value) and <strong>none</strong> of
+                    <span class="py-binding">DEFAULT_EXCLUDE_ANY<span class="py-src">rules.py</span></span>
+                    (live runtime value). <strong>Exclude wins</strong> — even if an include word is also present.
+                    <strong>Exception:</strong> Motion for Rehearing / Review / Reconsideration and the PLEADINGS petitions
+                    (Petition for Review / Rehearing, Writ of Mandamus / Certiorari / Habeas Corpus) are target documents and are
+                    <strong>never blocked</strong> by <span class="inline-code">'motion'</span>.
+                  </td>
+                </tr>
+                <tr>
+                  <td class="text-strong">Deleted entries</td>
+                  <td>Titles containing <span class="inline-code">*** DELETED ***</span> are skipped and never downloaded.</td>
+                </tr>
+                <tr>
+                  <td>
+                    <div class="text-strong">Docket pattern</div>
+                    <div class="font-mono-code text-xs-mut">docket_list.py</div>
+                  </td>
+                  <td>
+                    <span class="py-binding">DOCKET_PATTERN.pattern<span class="py-src">docket_list.py</span></span>
+                    — 4-digit year, hyphen, then 4–6 digits (normalized to YYYY-NNNN). Trailing <span class="inline-code">+1</span> / <span class="inline-code">+2</span> is excluded.
+                    <span class="status-badge status-todo">TODO(verify) against real AD2 decisions</span>
+                  </td>
+                </tr>
+                <tr>
+                  <td class="text-strong">Never overwrite</td>
+                  <td>
+                    Existing filenames become <span class="inline-code">&lt;name&gt; (1).pdf</span>, <span class="inline-code">(2).pdf</span>, ... (number before <span class="inline-code">.pdf</span>).
+                    Logged as <span class="status-badge status-collision">COLLISION</span> with both original and saved names.
+                  </td>
+                </tr>
+                <tr>
+                  <td class="text-strong">Later check queue</td>
+                  <td>
+                    Dockets with
+                    <span class="status-badge status-no-brief">NO_BRIEF</span>,
+                    <span class="status-badge status-not-found">NOT_FOUND</span>,
+                    <span class="status-badge status-error">ERROR</span>, or
+                    <span class="status-badge status-collision">COLLISION</span>
+                    go to <span class="inline-code">later_check.csv</span> — nothing is dropped silently.
+                  </td>
+                </tr>
+                <tr>
+                  <td class="text-strong">Explicit download control</td>
+                  <td>Source PDFs are downloaded only for selected documents; briefs are downloaded only on your explicit action.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- SECTION 7: WHERE FILES GO -->
+        <section id="sec-storage" class="step-section with-divider">
+          <div class="step-pill">Section 7 · Storage Map</div>
+          <h2 class="section-title">Where Files Go</h2>
+
+          <div class="table-wrap avoid-break">
+            <table class="doc-table">
+              <thead>
+                <tr>
+                  <th style="width:30%;">Path / Folder</th>
+                  <th style="width:33%;">Contents</th>
+                  <th>Notes</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td>
+                    <span class="py-binding">default_output_dir()<span class="py-src">Settings</span></span>
+                    <div class="text-xs-mut mt-2">Output folder, configurable in Settings</div>
+                  </td>
+                  <td>PDFs only: each source listing PDF and its flat briefs</td>
+                  <td>Local only; double-click any row in the document table to open that source PDF (local copy if downloaded, otherwise court site).</td>
+                </tr>
+                <tr>
+                  <td><span class="inline-code">BPMCourtAutoScan_Data/logs</span></td>
+                  <td>Application logs, screenshots, per-month state files (<span class="inline-code">NY_AD2_&lt;YYYY-MM&gt;.json</span>), and browser profile (<span class="inline-code">chrome_profile</span>)</td>
+                  <td>Per-month listing entries are replaced with the live listing every time Connect runs.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <!-- SECTION 8: SHORTCUTS & QUICK TIP -->
+        <section id="sec-shortcuts" class="step-section with-divider">
+          <div class="step-pill">Section 8 · Productivity</div>
+          <h2 class="section-title">Keyboard Shortcuts &amp; Quick Tip</h2>
+
+          <div class="grid-4 avoid-break mb-4">
+            <div class="card-subtle">
+              <div style="display:flex;align-items:center;gap:4px;margin-bottom:6px;"><kbd>Ctrl</kbd><span class="text-xs-mut">+</span><kbd>R</kbd></div>
+              <div class="text-xs-sec"><strong>Scan &amp; Download</strong></div>
+            </div>
+            <div class="card-subtle">
+              <div style="display:flex;align-items:center;gap:4px;margin-bottom:6px;"><kbd>Ctrl</kbd><span class="text-xs-mut">+</span><kbd>D</kbd></div>
+              <div class="text-xs-sec"><strong>Download All PDFs</strong></div>
+            </div>
+            <div class="card-subtle">
+              <div style="display:flex;align-items:center;gap:4px;margin-bottom:6px;"><kbd>Esc</kbd></div>
+              <div class="text-xs-sec"><strong>Stop active worker</strong></div>
+            </div>
+            <div class="card-subtle">
+              <div style="display:flex;align-items:center;gap:4px;margin-bottom:6px;"><kbd>Ctrl</kbd><span class="text-xs-mut">+</span><kbd>L</kbd></div>
+              <div class="text-xs-sec"><strong>Focus scan log</strong></div>
+            </div>
+          </div>
+
+          <div class="callout callout-tip">
+            <div class="callout-title">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                <path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/>
+              </svg>
+              Quick Tip
+            </div>
+            <p style="font-size:13.2px;">
+              <em>Open Court Sites</em> only opens your browser to the handdowns month list and NYSCEF CaseSearch — it fetches nothing itself.
+              Only the <strong>Connect</strong> button fetches the month list and refreshes every month's cached document listing from the live site.
+            </p>
+          </div>
+        </section>
+
+        <!-- FOOTER -->
+        <footer class="doc-footer">
+          <span style="font-weight:600;">BPM Court AutoScan — NY AD2 (NYSCEF) Workflow Guide</span>
+          <span class="font-mono-code">Collection-Only · Synced with Job Aid &amp; live rules</span>
+        </footer>
+      </article>
+    </main>
+  </div>
+
+  <div id="toast">Copied to clipboard</div>
+
+  <script>
+    let toastTimer = null;
+    function showToast(message) {
+      const toast = document.getElementById('toast');
+      toast.textContent = message;
+      toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+
+    function copyText(text, msg) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(msg || 'Copied to clipboard');
+      } catch (e) {
+        showToast('Copy failed — select manually');
+      }
+      document.body.removeChild(ta);
+    }
+  </script>
+</body>
+</html>

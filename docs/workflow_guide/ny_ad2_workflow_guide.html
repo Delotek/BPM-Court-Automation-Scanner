@@ -1,0 +1,1610 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light" data-frame="standalone">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NY Workflow Guide — BPM Court AutoScan</title>
+  <!-- Google Fonts: Inter for crisp prose/UI & JetBrains Mono for technical tokens -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* =========================================================================
+       DESIGN TOKENS — LIGHT (PDF / DOCS) & DARK (APP DOCS)
+       ========================================================================= */
+    :root {
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      /* Light PDF / Google Docs theme (default) */
+      --canvas-bg: #eef1f4;
+      --toolbar-bg: rgba(255, 255, 255, 0.92);
+      --toolbar-border: #d8dee6;
+      --sheet-bg: #ffffff;
+      --sheet-border: #e2e8f0;
+      --sheet-shadow: 0 12px 36px rgba(15, 23, 42, 0.08), 0 2px 6px rgba(15, 23, 42, 0.04);
+
+      --text-primary: #0f172a;
+      --text-body: #1e293b;
+      --text-secondary: #475569;
+      --text-muted: #64748b;
+
+      --accent: #0f766e;
+      --accent-strong: #166534;
+      --accent-soft: #ecfdf5;
+      --accent-border: #99f6e4;
+      --accent-text: #115e59;
+
+      --surface-subtle: #f8fafc;
+      --surface-muted: #f1f5f9;
+      --border-subtle: #e2e8f0;
+      --border-strong: #cbd5e1;
+
+      --callout-info-bg: #f0fdfa;
+      --callout-info-border: #0f766e;
+      --callout-warn-bg: #fffbeb;
+      --callout-warn-border: #d97706;
+      --callout-warn-text: #92400e;
+      --callout-tip-bg: #f0fdf4;
+      --callout-tip-border: #16a34a;
+      --callout-tip-text: #166534;
+
+      --code-bg: #f1f5f9;
+      --code-border: #e2e8f0;
+      --code-text: #0f172a;
+
+      --kbd-bg: #ffffff;
+      --kbd-border: #cbd5e1;
+      --kbd-shadow: 0 2px 0 #cbd5e1;
+
+      --py-bg: #eef2ff;
+      --py-border: #c7d2fe;
+      --py-text: #3730a3;
+
+      --dialog-chrome: #1e252d;
+      --dialog-chrome-border: #334155;
+      --dialog-chrome-text: #f1f5f9;
+    }
+
+    html[data-theme="dark"] {
+      --canvas-bg: #11161b;
+      --toolbar-bg: rgba(22, 28, 34, 0.94);
+      --toolbar-border: #2a3441;
+      --sheet-bg: #1f2730;
+      --sheet-border: #2f3a47;
+      --sheet-shadow: 0 18px 42px rgba(0, 0, 0, 0.45), 0 0 0 1px rgba(255, 255, 255, 0.03);
+
+      --text-primary: #f8fafc;
+      --text-body: #e2e8f0;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+
+      --accent: #10b981;
+      --accent-strong: #34d399;
+      --accent-soft: rgba(16, 185, 129, 0.14);
+      --accent-border: rgba(52, 211, 153, 0.35);
+      --accent-text: #6ee7b7;
+
+      --surface-subtle: #182028;
+      --surface-muted: #151c23;
+      --border-subtle: #2f3a47;
+      --border-strong: #3e4c5c;
+
+      --callout-info-bg: rgba(16, 185, 129, 0.09);
+      --callout-info-border: #10b981;
+      --callout-warn-bg: rgba(245, 158, 11, 0.10);
+      --callout-warn-border: #f59e0b;
+      --callout-warn-text: #fcd34d;
+      --callout-tip-bg: rgba(52, 211, 153, 0.10);
+      --callout-tip-border: #34d399;
+      --callout-tip-text: #6ee7b7;
+
+      --code-bg: #151b22;
+      --code-border: #2f3a47;
+      --code-text: #e2e8f0;
+
+      --kbd-bg: #161c22;
+      --kbd-border: #475569;
+      --kbd-shadow: 0 2px 0 #0f1419;
+
+      --py-bg: rgba(99, 102, 241, 0.15);
+      --py-border: rgba(129, 140, 248, 0.4);
+      --py-text: #c7d2fe;
+
+      --dialog-chrome: #161c22;
+      --dialog-chrome-border: #2f3a47;
+      --dialog-chrome-text: #f1f5f9;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html {
+      scroll-behavior: smooth;
+      font-family: var(--font-sans);
+    }
+
+    body {
+      margin: 0;
+      background-color: var(--canvas-bg);
+      color: var(--text-body);
+      line-height: 1.62;
+      transition: background-color 0.25s ease, color 0.25s ease;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    /* Typography helpers */
+    .font-mono-code {
+      font-family: var(--font-mono);
+    }
+
+    .doc-sheet {
+      background-color: var(--sheet-bg);
+      border: 1px solid var(--sheet-border);
+      box-shadow: var(--sheet-shadow);
+      color: var(--text-body);
+      transition: background-color 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease;
+    }
+
+    .inline-code {
+      font-family: var(--font-mono);
+      font-size: 0.84em;
+      background: var(--code-bg);
+      border: 1px solid var(--code-border);
+      color: var(--code-text);
+      padding: 0.12em 0.4em;
+      border-radius: 5px;
+      word-break: break-word;
+    }
+
+    /* Dynamic Python runtime binding pill */
+    .py-binding {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      font-family: var(--font-mono);
+      font-size: 0.78em;
+      font-weight: 500;
+      background: var(--py-bg);
+      border: 1px solid var(--py-border);
+      color: var(--py-text);
+      padding: 0.12rem 0.5rem;
+      border-radius: 9999px;
+      vertical-align: middle;
+      white-space: nowrap;
+    }
+    .py-binding .py-src {
+      font-family: var(--font-sans);
+      font-size: 0.85em;
+      opacity: 0.78;
+      border-left: 1px solid var(--py-border);
+      padding-left: 0.35rem;
+    }
+
+    /* Status Badges (neutral, crisp, color-coded) */
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      font-weight: 600;
+      letter-spacing: 0.02em;
+      padding: 0.12rem 0.48rem;
+      border-radius: 5px;
+      border: 1px solid transparent;
+      vertical-align: middle;
+    }
+    .status-not-found {
+      background: rgba(100, 116, 139, 0.12);
+      color: #475569;
+      border-color: rgba(100, 116, 139, 0.28);
+    }
+    html[data-theme="dark"] .status-not-found {
+      color: #cbd5e1;
+      border-color: rgba(148, 163, 184, 0.35);
+    }
+    .status-no-brief {
+      background: rgba(59, 130, 246, 0.1);
+      color: #1d4ed8;
+      border-color: rgba(59, 130, 246, 0.25);
+    }
+    html[data-theme="dark"] .status-no-brief {
+      color: #93c5fd;
+      border-color: rgba(96, 165, 250, 0.3);
+    }
+    .status-error {
+      background: rgba(239, 68, 68, 0.1);
+      color: #b91c1c;
+      border-color: rgba(239, 68, 68, 0.25);
+    }
+    html[data-theme="dark"] .status-error {
+      color: #fca5a5;
+      border-color: rgba(248, 113, 113, 0.32);
+    }
+    .status-collision {
+      background: rgba(245, 158, 11, 0.13);
+      color: #b45309;
+      border-color: rgba(245, 158, 11, 0.32);
+    }
+    html[data-theme="dark"] .status-collision {
+      color: #fcd34d;
+      border-color: rgba(251, 191, 36, 0.35);
+    }
+    .status-todo {
+      background: rgba(139, 92, 246, 0.1);
+      color: #6d28d9;
+      border-color: rgba(139, 92, 246, 0.28);
+    }
+    html[data-theme="dark"] .status-todo {
+      color: #c4b5fd;
+      border-color: rgba(167, 139, 250, 0.35);
+    }
+
+    /* Realistic keycap */
+    kbd {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 600;
+      min-width: 1.65rem;
+      padding: 0.18rem 0.5rem;
+      border-radius: 6px;
+      background: var(--kbd-bg);
+      border: 1px solid var(--kbd-border);
+      box-shadow: var(--kbd-shadow);
+      color: var(--text-primary);
+      line-height: 1.2;
+    }
+
+    /* Callouts */
+    .callout {
+      border-left: 3.5px solid var(--callout-info-border);
+      background: var(--callout-info-bg);
+      border-radius: 0 10px 10px 0;
+      padding: 0.95rem 1.15rem;
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+    .callout-warn {
+      border-left-color: var(--callout-warn-border);
+      background: var(--callout-warn-bg);
+    }
+    .callout-warn .callout-title {
+      color: var(--callout-warn-text);
+    }
+    .callout-tip {
+      border-left-color: var(--callout-tip-border);
+      background: var(--callout-tip-bg);
+    }
+    .callout-tip .callout-title {
+      color: var(--callout-tip-text);
+    }
+
+    /* Section Pill Badge */
+    .step-pill {
+      display: inline-flex;
+      align-items: center;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      font-weight: 600;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+      color: var(--accent-text);
+      background: var(--accent-soft);
+      border: 1px solid var(--accent-border);
+      padding: 0.18rem 0.58rem;
+      border-radius: 9999px;
+      margin-bottom: 0.5rem;
+    }
+
+    /* Top mockup bar */
+    .mockup-toolbar {
+      background: var(--toolbar-bg);
+      border-bottom: 1px solid var(--toolbar-border);
+      backdrop-filter: blur(10px);
+      -webkit-backdrop-filter: blur(10px);
+    }
+
+    .seg-group {
+      background: var(--surface-muted);
+      border: 1px solid var(--border-subtle);
+      border-radius: 8px;
+      padding: 2px;
+      display: inline-flex;
+      gap: 2px;
+    }
+    .seg-btn {
+      font-size: 0.78rem;
+      font-weight: 500;
+      padding: 0.34rem 0.7rem;
+      border-radius: 6px;
+      color: var(--text-secondary);
+      border: none;
+      background: transparent;
+      cursor: pointer;
+      transition: all 0.18s ease;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.35rem;
+      white-space: nowrap;
+    }
+    .seg-btn:hover {
+      color: var(--text-primary);
+    }
+    .seg-btn.active {
+      background: var(--sheet-bg);
+      color: var(--accent-text);
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.1);
+      font-weight: 600;
+    }
+
+    /* Sidebar TOC */
+    .toc-link {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-size: 0.81rem;
+      line-height: 1.35;
+      color: var(--text-muted);
+      padding: 0.38rem 0.65rem;
+      border-radius: 7px;
+      border-left: 2px solid transparent;
+      text-decoration: none;
+      transition: all 0.15s ease;
+    }
+    .toc-link:hover {
+      color: var(--text-primary);
+      background: var(--surface-muted);
+    }
+    .toc-link.active {
+      color: var(--accent-text);
+      background: var(--accent-soft);
+      border-left-color: var(--accent);
+      font-weight: 600;
+    }
+    .toc-num {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      opacity: 0.75;
+      min-width: 1.1rem;
+    }
+
+    /* Search highlight */
+    mark.search-hit {
+      background: #fde047;
+      color: #0f172a;
+      padding: 0 2px;
+      border-radius: 3px;
+    }
+    html[data-theme="dark"] mark.search-hit {
+      background: #eab308;
+      color: #0f172a;
+    }
+
+    /* Inside App Dialog Frame mode */
+    .dialog-shell {
+      display: none;
+    }
+    html[data-frame="dialog"] .standalone-layout {
+      display: none;
+    }
+    html[data-frame="dialog"] .dialog-shell {
+      display: flex;
+    }
+    .dialog-window {
+      border: 1px solid var(--dialog-chrome-border);
+      background: var(--dialog-chrome);
+      box-shadow: 0 28px 65px rgba(0, 0, 0, 0.32), 0 0 0 1px rgba(255, 255, 255, 0.05);
+      border-radius: 12px;
+      overflow: hidden;
+    }
+    .dialog-scroll-body {
+      background: var(--canvas-bg);
+      max-height: calc(100vh - 185px);
+      overflow-y: auto;
+    }
+
+    /* Custom subtle scrollbars */
+    .dialog-scroll-body::-webkit-scrollbar {
+      width: 9px;
+    }
+    .dialog-scroll-body::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .dialog-scroll-body::-webkit-scrollbar-thumb {
+      background: rgba(100, 116, 139, 0.35);
+      border-radius: 9999px;
+      border: 2px solid transparent;
+      background-clip: content-box;
+    }
+
+    /* Tables */
+    .doc-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.89rem;
+    }
+    .doc-table th {
+      text-align: left;
+      font-size: 0.75rem;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      background: var(--surface-subtle);
+      padding: 0.65rem 0.9rem;
+      border-bottom: 1px solid var(--border-strong);
+    }
+    .doc-table td {
+      padding: 0.72rem 0.9rem;
+      border-bottom: 1px solid var(--border-subtle);
+      vertical-align: top;
+      color: var(--text-body);
+    }
+    .doc-table tr:last-child td {
+      border-bottom: none;
+    }
+    .doc-table tr {
+      break-inside: avoid;
+      page-break-inside: avoid;
+    }
+
+    /* Copy toast */
+    #toast {
+      position: fixed;
+      bottom: 1.5rem;
+      right: 1.5rem;
+      background: #0f172a;
+      color: #f8fafc;
+      font-size: 0.82rem;
+      font-weight: 500;
+      padding: 0.55rem 0.95rem;
+      border-radius: 8px;
+      box-shadow: 0 10px 25px rgba(0, 0, 0, 0.2);
+      opacity: 0;
+      transform: translateY(8px);
+      pointer-events: none;
+      transition: all 0.2s ease;
+      z-index: 100;
+    }
+    #toast.show {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Print / Export PDF Styles */
+    @media print {
+      @page {
+        size: letter;
+        margin: 0.55in 0.55in 0.6in 0.55in;
+      }
+      html,
+      body {
+        background: #ffffff !important;
+        color: #1e293b !important;
+        font-size: 9.8pt !important;
+        line-height: 1.5 !important;
+      }
+      /* Force light theme tokens on print even if dark mode is toggled */
+      html[data-theme="dark"] {
+        --sheet-bg: #ffffff;
+        --sheet-border: #e2e8f0;
+        --text-primary: #0f172a;
+        --text-body: #1e293b;
+        --text-secondary: #475569;
+        --text-muted: #64748b;
+        --accent: #0f766e;
+        --accent-soft: #ecfdf5;
+        --accent-border: #99f6e4;
+        --accent-text: #115e59;
+        --surface-subtle: #f8fafc;
+        --surface-muted: #f1f5f9;
+        --border-subtle: #e2e8f0;
+        --border-strong: #cbd5e1;
+        --callout-info-bg: #f0fdfa;
+        --callout-warn-bg: #fffbeb;
+        --callout-warn-text: #92400e;
+        --callout-tip-bg: #f0fdf4;
+        --callout-tip-text: #166534;
+        --code-bg: #f1f5f9;
+        --code-border: #e2e8f0;
+        --code-text: #0f172a;
+        --py-bg: #eef2ff;
+        --py-border: #c7d2fe;
+        --py-text: #3730a3;
+        --kbd-bg: #ffffff;
+        --kbd-border: #cbd5e1;
+      }
+      .no-print,
+      .mockup-toolbar,
+      .toc-sidebar,
+      .dialog-chrome-bar,
+      .dialog-footer-bar {
+        display: none !important;
+      }
+      .standalone-layout {
+        display: block !important;
+        max-width: 100% !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      .dialog-shell {
+        display: none !important;
+      }
+      .doc-sheet {
+        box-shadow: none !important;
+        border: none !important;
+        border-radius: 0 !important;
+        padding: 0 !important;
+        max-width: 100% !important;
+      }
+      .avoid-break,
+      section,
+      .callout,
+      .doc-table tr {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      a {
+        text-decoration: none !important;
+        color: #0f766e !important;
+      }
+      .step-section {
+        margin-top: 1.4rem !important;
+        padding-top: 1.1rem !important;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- =====================================================================
+       SLIM INTERACTIVE MOCKUP TOOLBAR (hidden on @media print)
+       ===================================================================== -->
+  <header class="mockup-toolbar sticky top-0 z-50 w-full no-print">
+    <div class="max-w-[1380px] mx-auto px-3 sm:px-5 py-2.5 flex flex-wrap items-center justify-between gap-2.5">
+      <!-- Brand / Mockup Label -->
+      <div class="flex items-center gap-2.5">
+        <span class="inline-flex h-7 w-7 items-center justify-center rounded-lg text-white text-xs font-bold shadow-sm"
+              style="background: linear-gradient(135deg, #0f766e, #166534);">
+          <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <line x1="8" y1="13" x2="16" y2="13"/>
+            <line x1="8" y1="17" x2="13" y2="17"/>
+          </svg>
+        </span>
+        <div class="leading-tight">
+          <div class="text-xs font-bold tracking-tight" style="color: var(--text-primary);">NY Workflow Guide Mockup</div>
+          <div class="text-[11px]" style="color: var(--text-muted);">Docs / PDF preview · Interactive Controls</div>
+        </div>
+      </div>
+
+      <!-- Controls -->
+      <div class="flex flex-wrap items-center gap-2">
+        <!-- Theme Toggle -->
+        <div class="seg-group" role="group" aria-label="Theme switcher">
+          <button class="seg-btn active" id="btn-theme-light" onclick="setTheme('light')">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+            </svg>
+            PDF / Docs (Light)
+          </button>
+          <button class="seg-btn" id="btn-theme-dark" onclick="setTheme('dark')">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+            </svg>
+            Dark App Docs
+          </button>
+        </div>
+
+        <!-- Frame Toggle -->
+        <div class="seg-group" role="group" aria-label="Frame switcher">
+          <button class="seg-btn active" id="btn-frame-standalone" onclick="setFrame('standalone')">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="3" width="18" height="18" rx="2"/><line x1="9" y1="3" x2="9" y2="21"/>
+            </svg>
+            Standalone Doc
+          </button>
+          <button class="seg-btn" id="btn-frame-dialog" onclick="setFrame('dialog')">
+            <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="2" y="4" width="20" height="16" rx="2"/><line x1="2" y1="9" x2="22" y2="9"/>
+            </svg>
+            Inside App Dialog
+          </button>
+        </div>
+
+        <!-- Print / Export PDF -->
+        <button onclick="window.print()"
+                class="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-1.5 rounded-lg text-white shadow-sm hover:opacity-95 active:scale-[0.99] transition"
+                style="background: var(--accent);">
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="6 9 6 2 18 2 18 9"/>
+            <path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/>
+            <rect x="6" y="14" width="12" height="8"/>
+          </svg>
+          Print / Export PDF
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- =====================================================================
+       MODE 1: STANDALONE DOCS LAYOUT (Sticky Left Outline + US Letter Sheet)
+       ===================================================================== -->
+  <div class="standalone-layout max-w-[1340px] mx-auto px-3 sm:px-6 py-6 sm:py-8">
+    <div class="flex flex-col lg:flex-row items-start gap-6 lg:gap-8">
+
+      <!-- Sticky Left Outline Sidebar (collapsible on mobile) -->
+      <aside class="toc-sidebar w-full lg:w-[258px] lg:sticky lg:top-[74px] shrink-0 no-print">
+        <div class="rounded-xl p-3.5 border" style="background: var(--sheet-bg); border-color: var(--sheet-border);">
+          <div class="flex items-center justify-between gap-2 mb-2.5">
+            <span class="text-[11px] font-bold uppercase tracking-wider" style="color: var(--text-muted);">
+              Document Outline
+            </span>
+            <button id="toc-toggle-btn" onclick="toggleMobileToc()"
+                    class="lg:hidden text-[11px] font-semibold px-2 py-0.5 rounded border"
+                    style="border-color: var(--border-subtle); color: var(--text-secondary);">
+              Toggle
+            </button>
+          </div>
+
+          <!-- Search / Filter box -->
+          <div class="relative mb-3">
+            <svg class="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                 style="color: var(--text-muted);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+              <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input
+              id="search-input"
+              type="text"
+              placeholder="Search (CAPTCHA, filename...)"
+              oninput="handleSearch(this.value)"
+              class="w-full text-xs pl-8 pr-7 py-1.5 rounded-lg border outline-none transition"
+              style="background: var(--surface-subtle); border-color: var(--border-subtle); color: var(--text-primary);"
+            />
+            <button id="search-clear" onclick="clearSearch()" title="Clear search"
+                    class="hidden absolute right-2 top-1/2 -translate-y-1/2 text-xs font-bold px-1 rounded hover:opacity-80"
+                    style="color: var(--text-muted);">
+              ×
+            </button>
+          </div>
+          <div id="search-meta" class="hidden text-[11px] mb-2.5 px-1" style="color: var(--accent-text);"></div>
+
+          <!-- Outline links -->
+          <nav id="toc-nav" class="flex flex-col gap-0.5">
+            <a href="#sec-sources" class="toc-link active" data-target="sec-sources">
+              <span class="toc-num">00</span><span>Official Sources</span>
+            </a>
+            <a href="#sec-step1" class="toc-link" data-target="sec-step1">
+              <span class="toc-num">01</span><span>Handdowns &amp; Month Selection</span>
+            </a>
+            <a href="#sec-step2" class="toc-link" data-target="sec-step2">
+              <span class="toc-num">02</span><span>Docket Number Extraction</span>
+            </a>
+            <a href="#sec-step3" class="toc-link" data-target="sec-step3">
+              <span class="toc-num">03</span><span>NYSCEF Search &amp; Verification</span>
+            </a>
+            <a href="#sec-step4" class="toc-link" data-target="sec-step4">
+              <span class="toc-num">04</span><span>Matching, Filenames &amp; Delivery</span>
+            </a>
+            <a href="#sec-targets" class="toc-link" data-target="sec-targets">
+              <span class="toc-num">05</span><span>Target Documents</span>
+            </a>
+            <a href="#sec-rules" class="toc-link" data-target="sec-rules">
+              <span class="toc-num">06</span><span>Live AutoScan Rules</span>
+            </a>
+            <a href="#sec-storage" class="toc-link" data-target="sec-storage">
+              <span class="toc-num">07</span><span>Where Files Go</span>
+            </a>
+            <a href="#sec-shortcuts" class="toc-link" data-target="sec-shortcuts">
+              <span class="toc-num">08</span><span>Shortcuts &amp; Quick Tip</span>
+            </a>
+          </nav>
+        </div>
+      </aside>
+
+      <!-- Main US Letter Document Sheet mount point -->
+      <main class="w-full flex-1 flex justify-center">
+        <div id="standalone-sheet-mount" class="w-full max-w-[850px]">
+          <!-- THE DOCUMENT CONTENT (Cloned into Dialog mode automatically via JS) -->
+          <article id="guide-document" class="doc-sheet rounded-xl px-6 py-8 sm:px-11 sm:py-11 md:px-12 md:py-12">
+
+            <!-- DOCUMENT HEADER / MASTHEAD -->
+            <header class="pb-6 mb-7 border-b" style="border-color: var(--border-subtle);">
+              <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
+                <span class="font-mono-code text-[11px] font-semibold uppercase tracking-[0.12em]"
+                      style="color: var(--accent);">
+                  BPM Court AutoScan &nbsp;·&nbsp; Workflow &amp; Compliance Guide
+                </span>
+                <span class="font-mono-code text-[11px] px-2 py-0.5 rounded border"
+                      style="background: var(--surface-subtle); border-color: var(--border-subtle); color: var(--text-muted);">
+                  Collection-Only
+                </span>
+              </div>
+
+              <h1 class="text-3xl sm:text-[2.15rem] font-extrabold tracking-tight leading-tight mb-3"
+                  style="color: var(--text-primary);">
+                NY Workflow Guide
+              </h1>
+
+              <!-- Scope badge row -->
+              <div class="flex flex-wrap items-center gap-2 mb-4 text-xs">
+                <span class="font-semibold px-2.5 py-1 rounded-md border"
+                      style="background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-text);">
+                  New York — AD2 (NYSCEF)
+                </span>
+                <span class="px-2.5 py-1 rounded-md border"
+                      style="background: var(--surface-subtle); border-color: var(--border-subtle); color: var(--text-secondary);">
+                  Source: NY Supreme - 2nd Dept Manual Download Job Aid (.docx)
+                </span>
+                <span class="font-mono-code text-[11px] px-2 py-1 rounded-md border"
+                      style="background: var(--surface-subtle); border-color: var(--border-subtle); color: var(--text-muted);">
+                  rules.py · docket_list.py · motion_list.py · config/ny_ad2.yaml
+                </span>
+              </div>
+
+              <p class="text-[0.95rem] leading-relaxed mb-4" style="color: var(--text-body);">
+                This guide combines the NY Supreme Court, Appellate Division, 2nd Department Manual Download Job Aid
+                with BPM Court AutoScan's live collection rules. It applies only to the
+                <strong>New York — AD2 (NYSCEF)</strong> court.
+              </p>
+
+              <!-- Keep-in-sync policy strip -->
+              <div class="flex items-start gap-2.5 text-xs rounded-lg px-3.5 py-2.5 border"
+                   style="background: var(--surface-subtle); border-color: var(--border-subtle); color: var(--text-secondary);">
+                <svg class="w-4 h-4 shrink-0 mt-0.5" style="color: var(--accent);" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/>
+                  <path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/>
+                  <path d="M16 16h5v5"/>
+                </svg>
+                <span>
+                  <strong style="color: var(--text-primary);">Keep in sync:</strong>
+                  any change to NY AD2 scraping, matching rules, URLs, or download handling must update this guide in the same commit.
+                </span>
+              </div>
+            </header>
+
+            <!-- AT-A-GLANCE WORKFLOW PIPELINE DIAGRAM -->
+            <div class="avoid-break mb-8">
+              <div class="text-[11px] font-bold uppercase tracking-wider mb-2.5" style="color: var(--text-muted);">
+                At-a-Glance Workflow Pipeline
+              </div>
+              <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                <!-- Pipeline Step 1 -->
+                <div class="relative rounded-lg p-3 border" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div class="flex items-center gap-2 mb-1">
+                    <span class="inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold text-white" style="background: var(--accent);">1</span>
+                    <span class="text-xs font-bold" style="color: var(--text-primary);">Handdowns &amp; Cache</span>
+                  </div>
+                  <p class="text-[11.5px] leading-snug" style="color: var(--text-secondary);">
+                    Connect refreshes all months locally
+                  </p>
+                </div>
+                <!-- Pipeline Step 2 -->
+                <div class="relative rounded-lg p-3 border" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div class="flex items-center gap-2 mb-1">
+                    <span class="inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold text-white" style="background: var(--accent);">2</span>
+                    <span class="text-xs font-bold" style="color: var(--text-primary);">Docket Extraction</span>
+                  </div>
+                  <p class="text-[11.5px] leading-snug" style="color: var(--text-secondary);">
+                    Select rows &amp; Scan (<span class="font-mono-code font-semibold">Ctrl+R</span>)
+                  </p>
+                </div>
+                <!-- Pipeline Step 3 -->
+                <div class="relative rounded-lg p-3 border" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div class="flex items-center gap-2 mb-1">
+                    <span class="inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold text-white" style="background: var(--accent);">3</span>
+                    <span class="text-xs font-bold" style="color: var(--text-primary);">NYSCEF Case Search</span>
+                  </div>
+                  <p class="text-[11.5px] leading-snug" style="color: var(--text-secondary);">
+                    County filter + human verification
+                  </p>
+                </div>
+                <!-- Pipeline Step 4 -->
+                <div class="relative rounded-lg p-3 border" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div class="flex items-center gap-2 mb-1">
+                    <span class="inline-flex h-5 w-5 items-center justify-center rounded-full text-[11px] font-bold text-white" style="background: var(--accent);">4</span>
+                    <span class="text-xs font-bold" style="color: var(--text-primary);">Match &amp; Save Flat</span>
+                  </div>
+                  <p class="text-[11.5px] leading-snug" style="color: var(--text-secondary);">
+                    <span class="font-mono-code font-semibold">%PDF</span> check &amp; original filenames
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <!-- SECTION 0: OFFICIAL SOURCES -->
+            <section id="sec-sources" class="step-section scroll-mt-24 mb-8">
+              <div class="step-pill">Section 0 · Reference</div>
+              <h2 class="text-lg font-bold tracking-tight mb-3" style="color: var(--text-primary);">
+                Official Sources
+              </h2>
+              <div class="rounded-xl border overflow-hidden" style="border-color: var(--border-subtle);">
+                <!-- Source Row 1 -->
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 border-b"
+                     style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div>
+                    <div class="text-xs font-semibold" style="color: var(--text-primary);">Handdowns / motion lists</div>
+                    <a href="https://www.nycourts.gov/courts/ad2/handdowns.shtml" target="_blank" rel="noopener noreferrer"
+                       class="font-mono-code text-xs underline underline-offset-2 break-all"
+                       style="color: var(--accent);">
+                      https://www.nycourts.gov/courts/ad2/handdowns.shtml
+                    </a>
+                  </div>
+                  <button onclick="copyText('https://www.nycourts.gov/courts/ad2/handdowns.shtml', 'Handdowns URL copied')"
+                          class="self-start sm:self-center shrink-0 inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-md border hover:opacity-85 transition no-print"
+                          style="background: var(--sheet-bg); border-color: var(--border-strong); color: var(--text-secondary);">
+                    <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    Copy URL
+                  </button>
+                </div>
+                <!-- Source Row 2 -->
+                <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3"
+                     style="background: var(--surface-subtle);">
+                  <div>
+                    <div class="text-xs font-semibold" style="color: var(--text-primary);">NYSCEF CaseSearch</div>
+                    <a href="https://iapps.courts.state.ny.us/nyscef/CaseSearch" target="_blank" rel="noopener noreferrer"
+                       class="font-mono-code text-xs underline underline-offset-2 break-all"
+                       style="color: var(--accent);">
+                      https://iapps.courts.state.ny.us/nyscef/CaseSearch
+                    </a>
+                  </div>
+                  <button onclick="copyText('https://iapps.courts.state.ny.us/nyscef/CaseSearch', 'NYSCEF URL copied')"
+                          class="self-start sm:self-center shrink-0 inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-md border hover:opacity-85 transition no-print"
+                          style="background: var(--sheet-bg); border-color: var(--border-strong); color: var(--text-secondary);">
+                    <svg class="w-3 h-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    Copy URL
+                  </button>
+                </div>
+              </div>
+            </section>
+
+            <!-- SECTION 1: STEP 1 -->
+            <section id="sec-step1" class="step-section scroll-mt-24 pt-6 border-t mb-8" style="border-color: var(--border-subtle);">
+              <div class="step-pill">Step 1 of 4</div>
+              <h2 class="text-xl font-bold tracking-tight mb-3" style="color: var(--text-primary);">
+                Handdowns calendar and month selection
+              </h2>
+
+              <p class="text-[0.93rem] mb-4" style="color: var(--text-body);">
+                <strong style="color: var(--text-primary);">Manual reference:</strong> Motion lists live at
+                <a href="https://www.nycourts.gov/courts/ad2/handdowns.shtml" target="_blank" rel="noopener noreferrer"
+                   class="inline-code underline underline-offset-2" style="color: var(--accent);">https://www.nycourts.gov/courts/ad2/handdowns.shtml</a>.
+                Download the motion list from the link provided and proceed accordingly.
+              </p>
+
+              <!-- Mini-steps 1-3 -->
+              <div class="mb-5">
+                <h3 class="text-xs font-bold uppercase tracking-wider mb-2.5" style="color: var(--text-muted);">
+                  Connecting &amp; selecting a month
+                </h3>
+                <ol class="space-y-2.5 text-[0.92rem] list-none pl-0">
+                  <li class="flex items-start gap-3">
+                    <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold"
+                          style="background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-border);">1</span>
+                    <span>Select <strong>New York — AD2 (NYSCEF)</strong> as the court.</span>
+                  </li>
+                  <li class="flex items-start gap-3">
+                    <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold"
+                          style="background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-border);">2</span>
+                    <span>Click <strong>Connect</strong> — this is the <strong>only</strong> button that fetches the handdowns month list (opening the app or selecting a court makes no network request).</span>
+                  </li>
+                  <li class="flex items-start gap-3">
+                    <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold"
+                          style="background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-border);">3</span>
+                    <span>Pick the assigned month and year. After Connect, the dropdown stays at <span class="inline-code">Select Month &amp; Year</span>, and the document table remains empty until a month is chosen.</span>
+                  </li>
+                </ol>
+              </div>
+
+              <!-- Two-column comparison: Replaced vs Preserved -->
+              <div class="avoid-break rounded-xl border p-4 mb-4" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                <div class="text-[0.88rem] font-semibold mb-3" style="color: var(--text-primary);">
+                  Every Connect refreshes every available month
+                  <span class="font-normal" style="color: var(--text-secondary);">
+                    over the same connected browser and <strong>REPLACES</strong> each month's stored entries in
+                    <span class="inline-code">NY_AD2_&lt;YYYY-MM&gt;.json</span>.
+                  </span>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <div class="rounded-lg p-3 border" style="background: var(--sheet-bg); border-color: var(--border-subtle);">
+                    <div class="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide mb-1.5" style="color: var(--callout-warn-text);">
+                      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14H6L5 6m5 0V4h4v2"/></svg>
+                      Replaced / Dropped
+                    </div>
+                    <p class="text-[0.86rem] leading-relaxed" style="color: var(--text-body);">
+                      Documents no longer on the live site are dropped from the cache (with a notice).
+                    </p>
+                  </div>
+                  <div class="rounded-lg p-3 border" style="background: var(--sheet-bg); border-color: var(--border-subtle);">
+                    <div class="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wide mb-1.5" style="color: var(--accent-text);">
+                      <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                      Preserved
+                    </div>
+                    <p class="text-[0.86rem] leading-relaxed" style="color: var(--text-body);">
+                      Per-document status of still-listed documents, all per-docket scan results, and all done flags remain intact.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Completion & failure rules -->
+              <ul class="space-y-1.5 text-[0.9rem] pl-5 list-disc mb-4" style="color: var(--text-body);">
+                <li><strong>Complete status:</strong> A month is marked complete when its listing request succeeds without error, regardless of how many motion or decision documents are found (a month may legitimately have only one kind or zero documents).</li>
+                <li><strong>If refresh fails:</strong> No state file is touched and the previous cache remains intact.</li>
+              </ul>
+
+              <!-- Info callout: Local-first loading -->
+              <div class="callout">
+                <div class="callout-title flex items-center gap-2 text-xs font-bold uppercase tracking-wider mb-1.5" style="color: var(--accent-text);">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="10"/><line x1="12" y1="16" x2="12" y2="12"/><line x1="12" y1="8" x2="12.01" y2="8"/></svg>
+                  Local-First Loading
+                </div>
+                <ul class="space-y-1.5 text-[0.88rem] pl-4 list-disc" style="color: var(--text-body);">
+                  <li>Choosing a month <strong>always loads from local storage</strong> and never opens a browser (saved months open instantly with a notice if background retrieval is incomplete; unsaved months ask you to connect and complete background retrieval first).</li>
+                  <li>At app startup, the dropdown populates from cached months on disk — no browser or network call.</li>
+                  <li>Loading a month only lists handdown documents — <strong>no PDFs are downloaded at this stage</strong>.</li>
+                </ul>
+              </div>
+            </section>
+
+            <!-- SECTION 2: STEP 2 -->
+            <section id="sec-step2" class="step-section scroll-mt-24 pt-6 border-t mb-8" style="border-color: var(--border-subtle);">
+              <div class="step-pill">Step 2 of 4</div>
+              <h2 class="text-xl font-bold tracking-tight mb-3" style="color: var(--text-primary);">
+                Docket number extraction
+              </h2>
+
+              <ul class="space-y-2 text-[0.92rem] pl-5 list-disc mb-4" style="color: var(--text-body);">
+                <li>On the handdowns calendar, open the decision / motion list for the assigned day.</li>
+                <li>In AutoScan's left table, select specific dates/documents (multi-select with <kbd>Ctrl</kbd>+<span class="font-semibold">click</span> / <kbd>Shift</kbd>+<span class="font-semibold">click</span>), then click <strong>Scan &amp; Download</strong> (<kbd>Ctrl</kbd>+<kbd>R</kbd>) — <strong>only selected documents are scanned</strong>.</li>
+                <li>The parser automatically extracts, normalizes, and deduplicates docket numbers while skipping non-docket rows.</li>
+              </ul>
+
+              <!-- Format highlight box -->
+              <div class="avoid-break flex flex-col sm:flex-row sm:items-center gap-3 rounded-lg px-4 py-3 border mb-4"
+                   style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                <span class="font-mono-code text-base font-bold px-3 py-1 rounded-md border shrink-0 self-start"
+                      style="background: var(--sheet-bg); border-color: var(--accent-border); color: var(--accent-text);">
+                  2024-01234
+                </span>
+                <p class="text-[0.87rem] leading-snug" style="color: var(--text-secondary);">
+                  <strong style="color: var(--text-primary);">Example format:</strong>
+                  4-digit year, hyphen, 4–6 digits; trailing <span class="inline-code">+1</span> / <span class="inline-code">+2</span> excluded — normalized per <span class="inline-code">docket_list.py</span>.
+                </p>
+              </div>
+
+              <!-- Warning / Later Check callout -->
+              <div class="callout callout-warn">
+                <div class="callout-title flex items-center gap-2 text-xs font-bold uppercase tracking-wider mb-1.5">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                  Later Check Logging
+                </div>
+                <ul class="space-y-1 text-[0.88rem] pl-4 list-disc" style="color: var(--text-body);">
+                  <li>Row with <strong>no readable docket number</strong> → logged as an error for later check (never silently dropped).</li>
+                  <li>PDF of <strong>scanned images with no readable text</strong> → logged for later check.</li>
+                </ul>
+              </div>
+            </section>
+
+            <!-- SECTION 3: STEP 3 -->
+            <section id="sec-step3" class="step-section scroll-mt-24 pt-6 border-t mb-8" style="border-color: var(--border-subtle);">
+              <div class="step-pill">Step 3 of 4</div>
+              <h2 class="text-xl font-bold tracking-tight mb-3" style="color: var(--text-primary);">
+                NYSCEF case search and verification
+              </h2>
+
+              <!-- Numbered steps -->
+              <ol class="space-y-2.5 text-[0.92rem] list-none pl-0 mb-5">
+                <li class="flex items-start gap-3">
+                  <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold"
+                        style="background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-border);">1</span>
+                  <span>Search each docket at <a href="https://iapps.courts.state.ny.us/nyscef/CaseSearch" target="_blank" rel="noopener noreferrer" class="inline-code underline underline-offset-2" style="color: var(--accent);">https://iapps.courts.state.ny.us/nyscef/CaseSearch</a>.</span>
+                </li>
+                <li class="flex items-start gap-3">
+                  <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold"
+                        style="background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-border);">2</span>
+                  <span>Before searching, set <span class="inline-code">Narrow Your Results &gt; County</span> to <strong><span class="inline-code">Appellate Division - 2nd Dept</span></strong>.</span>
+                </li>
+                <li class="flex items-start gap-3">
+                  <span class="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold"
+                        style="background: var(--accent-soft); color: var(--accent-text); border: 1px solid var(--accent-border);">3</span>
+                  <span>Click the result whose <strong>Case #</strong> matches the searched docket. If no result matches, it is logged as <span class="status-badge status-not-found">NOT_FOUND</span> for later check instead of opening a wrong case.</span>
+                </li>
+              </ol>
+
+              <!-- Explicit waits strip -->
+              <div class="avoid-break mb-5">
+                <div class="text-xs font-bold uppercase tracking-wider mb-2" style="color: var(--text-muted);">
+                  Explicit waits (no fixed sleeps)
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div class="rounded-lg p-3 border text-[0.86rem]" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                    <strong style="color: var(--text-primary);">After search submit</strong> → waits for the <strong>Case Search Results</strong> page to render (verified results table or <span class="inline-code">"no cases found"</span> message) before looking for the docket link.
+                  </div>
+                  <div class="rounded-lg p-3 border text-[0.86rem]" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                    <strong style="color: var(--text-primary);">After clicking Case #</strong> → waits for the <strong>Document List</strong> page (document rows or <span class="inline-code">"Return to Search Results"</span> link) before matching any document.
+                  </div>
+                </div>
+              </div>
+
+              <!-- Amber Warning Callout: CAPTCHA / Cloudflare -->
+              <div class="callout callout-warn mb-5">
+                <div class="callout-title flex items-center gap-2 text-xs font-bold uppercase tracking-wider mb-2">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+                  Human-in-the-Loop Security Verification (CAPTCHA / Cloudflare)
+                </div>
+                <ul class="space-y-1.5 text-[0.87rem] pl-4 list-disc" style="color: var(--text-body);">
+                  <li>Hidden passive <strong>hCaptcha</strong> widget on Case Search is ignored — only a rendered, on-screen challenge counts.</li>
+                  <li>Complete any visible prompt <strong>yourself</strong> in the visible Chrome window. AutoScan <strong>never bypasses or inspects challenge responses</strong>.</li>
+                  <li><strong>1-second polling checks</strong> for clearance: (1) page title no longer shows captcha, (2) no visible hCaptcha frame, (3) a NYSCEF search element is visible.</li>
+                  <li>Once cleared, AutoScan gives the NYSCEF result a bounded time to render and <strong>retries the same docket immediately once</strong> without reloading or resubmitting.</li>
+                  <li>If a challenge reappears on that docket again, the scan <strong>pauses cleanly</strong> instead of looping and leaves the docket retryable on the next run.</li>
+                </ul>
+              </div>
+
+              <!-- Browser session & rate limit grid -->
+              <div class="avoid-break grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div class="rounded-lg p-3.5 border" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div class="text-[11px] font-bold uppercase tracking-wider mb-1" style="color: var(--text-muted);">Engine</div>
+                  <div class="text-[0.86rem] font-semibold" style="color: var(--text-primary);">Real Google Chrome via Playwright</div>
+                  <div class="text-[0.78rem] mt-0.5" style="color: var(--text-secondary);">Only automation engine used</div>
+                </div>
+                <div class="rounded-lg p-3.5 border" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div class="text-[11px] font-bold uppercase tracking-wider mb-1" style="color: var(--text-muted);">Session Profile</div>
+                  <div class="text-[0.82rem] leading-snug" style="color: var(--text-body);">
+                    Persistent <span class="inline-code">chrome_profile</span> under <span class="inline-code">BPMCourtAutoScan_Data/logs</span> — keeps Cloudflare clearance cookies between runs; stays open after Connect until <strong>Disconnect</strong> or app close (does not guarantee NYSCEF accepts verification).
+                  </div>
+                </div>
+                <div class="rounded-lg p-3.5 border" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div class="text-[11px] font-bold uppercase tracking-wider mb-1" style="color: var(--text-muted);">Rate Limit</div>
+                  <div class="text-[0.95rem] font-bold font-mono-code" style="color: var(--accent-text);">3–8 sec pause</div>
+                  <div class="text-[0.78rem] mt-0.5" style="color: var(--text-secondary);">Randomized between dockets</div>
+                </div>
+              </div>
+            </section>
+
+            <!-- SECTION 4: STEP 4 -->
+            <section id="sec-step4" class="step-section scroll-mt-24 pt-6 border-t mb-8" style="border-color: var(--border-subtle);">
+              <div class="step-pill">Step 4 of 4</div>
+              <h2 class="text-xl font-bold tracking-tight mb-3" style="color: var(--text-primary);">
+                Document matching, original filenames and delivery
+              </h2>
+
+              <!-- Matching & skip rules -->
+              <ul class="space-y-1.5 text-[0.91rem] pl-5 list-disc mb-5" style="color: var(--text-body);">
+                <li>Target PDFs download automatically, without popups.</li>
+                <li>Inspects every document link <strong>case-insensitively</strong> against the full target list: all Briefs (including common phrasings like <span class="inline-code">'Brief for Appellant'</span>), PLEADINGS petitions, and target MOTIONS.</li>
+                <li><strong>Never fetched:</strong> rows marked <span class="inline-code">*** DELETED ***</span> are skipped; <span class="inline-code">'Confirmation Notice'</span> links in the <strong>Status</strong> column are never fetched.</li>
+              </ul>
+
+              <!-- Two-Tier Download Pipeline -->
+              <div class="avoid-break mb-5">
+                <h3 class="text-xs font-bold uppercase tracking-wider mb-2" style="color: var(--text-muted);">
+                  Two-Tier Download Pipeline
+                </h3>
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-2.5">
+                  <div class="rounded-lg p-3.5 border" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                    <div class="text-xs font-bold mb-1" style="color: var(--accent-text);">Tier 1 — In-page browser fetch</div>
+                    <p class="text-[0.83rem] leading-snug" style="color: var(--text-body);">
+                      Uses the page's own fetch over the logged-in session (carries cookies &amp; fingerprint; no separate request leaves the browser). Body must begin with <span class="inline-code">%PDF</span> bytes.
+                    </p>
+                  </div>
+                  <div class="rounded-lg p-3.5 border" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                    <div class="text-xs font-bold mb-1" style="color: var(--text-primary);">Tier 2 — Native click fallback</div>
+                    <p class="text-[0.83rem] leading-snug" style="color: var(--text-body);">
+                      If in-page fetch is blocked, clicks the link and captures the browser's native download (closes any extra tab; pauses cleanly if a security challenge appears).
+                    </p>
+                  </div>
+                  <div class="rounded-lg p-3.5 border" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                    <div class="text-xs font-bold mb-1" style="color: var(--callout-warn-text);">Failure handling</div>
+                    <p class="text-[0.83rem] leading-snug" style="color: var(--text-body);">
+                      Anything that still does not yield PDF bytes is logged as an error for that file and the queue continues.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Original filename preservation table -->
+              <div class="avoid-break mb-5">
+                <h3 class="text-xs font-bold uppercase tracking-wider mb-2" style="color: var(--text-muted);">
+                  Original Filename Preservation
+                </h3>
+                <div class="rounded-xl border overflow-hidden overflow-x-auto" style="border-color: var(--border-subtle);">
+                  <table class="doc-table">
+                    <thead>
+                      <tr>
+                        <th style="width: 26%;">Rule</th>
+                        <th>Behavior</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr>
+                        <td class="font-semibold">Primary header</td>
+                        <td>Verbatim from <span class="inline-code">Content-Disposition</span> (<span class="inline-code">filename="..."</span> and RFC 5987 <span class="inline-code">filename*=UTF-8''...</span>). Never renamed.</td>
+                      </tr>
+                      <tr>
+                        <td class="font-semibold">Fallback path</td>
+                        <td>Browser's own native download filename.</td>
+                      </tr>
+                      <tr>
+                        <td class="font-semibold">Last-resort fallback</td>
+                        <td><span class="inline-code">&lt;CASE_NUMBER&gt;_&lt;DOC_TITLE&gt;.pdf</span> — used <em>only</em> when the server returns an empty name, a UUID, or a bare generic (<span class="inline-code">document</span>, <span class="inline-code">download</span>, <span class="inline-code">file</span>).</td>
+                      </tr>
+                      <tr>
+                        <td class="font-semibold">Duplicate / Collision</td>
+                        <td>Never overwrites! Saves as <span class="inline-code">&lt;name&gt; (1).pdf</span>, <span class="inline-code">(2).pdf</span>, ... (number before <span class="inline-code">.pdf</span>) and logs <span class="status-badge status-collision">COLLISION</span> for later check with both original and saved names.</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+
+              <!-- Output Folder Structure tree -->
+              <div class="avoid-break">
+                <h3 class="text-xs font-bold uppercase tracking-wider mb-2" style="color: var(--text-muted);">
+                  Output Folder Structure
+                </h3>
+                <pre class="font-mono-code text-[0.8rem] leading-relaxed rounded-xl p-4 border overflow-x-auto"
+                     style="background: var(--code-bg); border-color: var(--code-border); color: var(--code-text);">output\   (configured in Settings; PDFs only)
+├── 12-11-2026_MOTION_LIST\            ← Handdown source listing folder
+│   ├── &lt;source listing&gt;.pdf           ← Source listing PDF
+│   └── &lt;server filename&gt;.pdf          ← Flat briefs (NEVER cases\&lt;docket&gt;\)
+└── &lt;server filename&gt;.pdf              ← Manual docket downloads (output root)</pre>
+                <p class="text-[0.84rem] mt-2" style="color: var(--text-secondary);">
+                  Downloaded briefs remain in this local output folder; AutoScan <strong>does not copy them to a team share</strong>. Manually collected documents follow the separate SOP.
+                </p>
+              </div>
+            </section>
+
+            <!-- SECTION 5: TARGET DOCUMENTS -->
+            <section id="sec-targets" class="step-section scroll-mt-24 pt-6 border-t mb-8" style="border-color: var(--border-subtle);">
+              <div class="step-pill">Section 5 · Scope</div>
+              <h2 class="text-xl font-bold tracking-tight mb-3" style="color: var(--text-primary);">
+                Target Documents (Job Aid: List of Documents to Collect)
+              </h2>
+
+              <div class="avoid-break grid grid-cols-1 md:grid-cols-3 gap-3.5 mb-3.5">
+                <!-- BRIEFS (8) -->
+                <div class="rounded-xl border p-4" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div class="flex items-center justify-between mb-2.5 pb-2 border-b" style="border-color: var(--border-subtle);">
+                    <span class="text-xs font-bold tracking-wider uppercase" style="color: var(--accent-text);">Briefs</span>
+                    <span class="font-mono-code text-[11px] font-bold px-2 py-0.5 rounded-full"
+                          style="background: var(--accent-soft); color: var(--accent-text);">8</span>
+                  </div>
+                  <ul class="space-y-1.5 text-[0.84rem]" style="color: var(--text-body);">
+                    <li>All kinds of Briefs</li>
+                    <li>Appellant/Petitioner Brief</li>
+                    <li>Appellee/Respondent Brief</li>
+                    <li>Appellant Reply Brief</li>
+                    <li>Amicus Brief</li>
+                    <li>Cross-Appellant Brief</li>
+                    <li>Supplemental Brief</li>
+                    <li>Anders Brief</li>
+                  </ul>
+                </div>
+
+                <!-- PLEADINGS (5) -->
+                <div class="rounded-xl border p-4" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div class="flex items-center justify-between mb-2.5 pb-2 border-b" style="border-color: var(--border-subtle);">
+                    <span class="text-xs font-bold tracking-wider uppercase" style="color: var(--accent-text);">Pleadings</span>
+                    <span class="font-mono-code text-[11px] font-bold px-2 py-0.5 rounded-full"
+                          style="background: var(--accent-soft); color: var(--accent-text);">5</span>
+                  </div>
+                  <ul class="space-y-1.5 text-[0.84rem]" style="color: var(--text-body);">
+                    <li>Petition for Review</li>
+                    <li>Petition for Rehearing</li>
+                    <li>Petition for Writ of Mandamus</li>
+                    <li>Petition for Writ of Certiorari</li>
+                    <li>Petition for Writ of Habeas Corpus</li>
+                  </ul>
+                </div>
+
+                <!-- MOTIONS (3) -->
+                <div class="rounded-xl border p-4" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div class="flex items-center justify-between mb-2.5 pb-2 border-b" style="border-color: var(--border-subtle);">
+                    <span class="text-xs font-bold tracking-wider uppercase" style="color: var(--accent-text);">Motions</span>
+                    <span class="font-mono-code text-[11px] font-bold px-2 py-0.5 rounded-full"
+                          style="background: var(--accent-soft); color: var(--accent-text);">3</span>
+                  </div>
+                  <ul class="space-y-1.5 text-[0.84rem]" style="color: var(--text-body);">
+                    <li>Motion for Rehearing</li>
+                    <li>Motion for Review</li>
+                    <li>Motion for Reconsideration</li>
+                  </ul>
+                </div>
+              </div>
+
+              <p class="text-[0.82rem] leading-relaxed" style="color: var(--text-muted);">
+                Note: PLEADINGS and MOTIONS listed above are target documents. The default AutoScan matcher auto-downloads Briefs plus these PLEADINGS and MOTIONS when they appear in a scanned handdown document; other motion papers (Notice of Motion, affirmations, orders) are still excluded.
+              </p>
+            </section>
+
+            <!-- SECTION 6: LIVE AUTOSCAN RULES -->
+            <section id="sec-rules" class="step-section scroll-mt-24 pt-6 border-t mb-8" style="border-color: var(--border-subtle);">
+              <div class="step-pill">Section 6 · Runtime Reference</div>
+              <h2 class="text-xl font-bold tracking-tight mb-3" style="color: var(--text-primary);">
+                Live AutoScan Rules (Exact Reference Table)
+              </h2>
+
+              <div class="avoid-break rounded-xl border overflow-hidden overflow-x-auto" style="border-color: var(--border-subtle);">
+                <table class="doc-table">
+                  <thead>
+                    <tr>
+                      <th style="width: 27%;">Rule</th>
+                      <th>Exact Behavior &amp; Source</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>
+                        <div class="font-semibold">Brief matching</div>
+                        <div class="font-mono-code text-[11px]" style="color: var(--text-muted);">rules.py</div>
+                      </td>
+                      <td>
+                        Title matches only if it contains
+                        <span class="py-binding">DEFAULT_INCLUDE_ANY<span class="py-src">rules.py</span></span>
+                        (live runtime value) and <strong>none</strong> of
+                        <span class="py-binding">DEFAULT_EXCLUDE_ANY<span class="py-src">rules.py</span></span>
+                        (live runtime value). <strong>Exclude wins</strong> — even if an include word is also present.
+                        <strong>Exception:</strong> Motion for Rehearing / Review / Reconsideration and the PLEADINGS petitions
+                        (Petition for Review / Rehearing, Writ of Mandamus / Certiorari / Habeas Corpus) are target documents and are
+                        <strong>never blocked</strong> by <span class="inline-code">'motion'</span>.
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="font-semibold">Deleted entries</td>
+                      <td>
+                        Titles containing <span class="inline-code">*** DELETED ***</span> are skipped and never downloaded.
+                      </td>
+                    </tr>
+                    <tr>
+                      <td>
+                        <div class="font-semibold">Docket pattern</div>
+                        <div class="font-mono-code text-[11px]" style="color: var(--text-muted);">docket_list.py</div>
+                      </td>
+                      <td>
+                        <span class="py-binding">DOCKET_PATTERN.pattern<span class="py-src">docket_list.py</span></span>
+                        — 4-digit year, hyphen, then 4–6 digits (normalized to YYYY-NNNN). Trailing <span class="inline-code">+1</span> / <span class="inline-code">+2</span> is excluded.
+                        <span class="status-badge status-todo ml-1">TODO(verify) against real AD2 decisions</span>
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="font-semibold">Never overwrite</td>
+                      <td>
+                        Existing filenames become <span class="inline-code">&lt;name&gt; (1).pdf</span>, <span class="inline-code">(2).pdf</span>, ... (number before <span class="inline-code">.pdf</span>).
+                        Logged as <span class="status-badge status-collision">COLLISION</span> with both original and saved names.
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="font-semibold">Later check queue</td>
+                      <td>
+                        Dockets with
+                        <span class="status-badge status-no-brief">NO_BRIEF</span>,
+                        <span class="status-badge status-not-found">NOT_FOUND</span>,
+                        <span class="status-badge status-error">ERROR</span>, or
+                        <span class="status-badge status-collision">COLLISION</span>
+                        go to <span class="inline-code">later_check.csv</span> — nothing is dropped silently.
+                      </td>
+                    </tr>
+                    <tr>
+                      <td class="font-semibold">Explicit download control</td>
+                      <td>
+                        Source PDFs are downloaded only for selected documents; briefs are downloaded only on your explicit action.
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- SECTION 7: WHERE FILES GO -->
+            <section id="sec-storage" class="step-section scroll-mt-24 pt-6 border-t mb-8" style="border-color: var(--border-subtle);">
+              <div class="step-pill">Section 7 · Storage Map</div>
+              <h2 class="text-xl font-bold tracking-tight mb-3" style="color: var(--text-primary);">
+                Where Files Go
+              </h2>
+
+              <div class="avoid-break rounded-xl border overflow-hidden overflow-x-auto" style="border-color: var(--border-subtle);">
+                <table class="doc-table">
+                  <thead>
+                    <tr>
+                      <th style="width: 30%;">Path / Folder</th>
+                      <th style="width: 33%;">Contents</th>
+                      <th>Notes</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr>
+                      <td>
+                        <span class="py-binding">default_output_dir()<span class="py-src">Settings</span></span>
+                        <div class="text-[11px] mt-1" style="color: var(--text-muted);">Output folder, configurable in Settings</div>
+                      </td>
+                      <td>PDFs only: each source listing PDF and its flat briefs</td>
+                      <td>Local only; double-click any row in the document table to open that source PDF (local copy if downloaded, otherwise court site).</td>
+                    </tr>
+                    <tr>
+                      <td>
+                        <span class="inline-code">BPMCourtAutoScan_Data/logs</span>
+                      </td>
+                      <td>Application logs, screenshots, per-month state files (<span class="inline-code">NY_AD2_&lt;YYYY-MM&gt;.json</span>), and browser profile (<span class="inline-code">chrome_profile</span>)</td>
+                      <td>Per-month listing entries are replaced with the live listing every time Connect runs.</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <!-- SECTION 8: KEYBOARD SHORTCUTS & QUICK TIP -->
+            <section id="sec-shortcuts" class="step-section scroll-mt-24 pt-6 border-t mb-8" style="border-color: var(--border-subtle);">
+              <div class="step-pill">Section 8 · Productivity</div>
+              <h2 class="text-xl font-bold tracking-tight mb-3" style="color: var(--text-primary);">
+                Keyboard Shortcuts &amp; Quick Tip
+              </h2>
+
+              <div class="avoid-break grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 mb-5">
+                <div class="rounded-lg p-3 border flex flex-col gap-1.5" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div class="flex items-center gap-1"><kbd>Ctrl</kbd><span class="text-xs opacity-60">+</span><kbd>R</kbd></div>
+                  <div class="text-xs font-medium" style="color: var(--text-secondary);">Scan &amp; Download</div>
+                </div>
+                <div class="rounded-lg p-3 border flex flex-col gap-1.5" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div class="flex items-center gap-1"><kbd>Ctrl</kbd><span class="text-xs opacity-60">+</span><kbd>D</kbd></div>
+                  <div class="text-xs font-medium" style="color: var(--text-secondary);">Download All PDFs</div>
+                </div>
+                <div class="rounded-lg p-3 border flex flex-col gap-1.5" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div class="flex items-center gap-1"><kbd>Esc</kbd></div>
+                  <div class="text-xs font-medium" style="color: var(--text-secondary);">Stop active worker</div>
+                </div>
+                <div class="rounded-lg p-3 border flex flex-col gap-1.5" style="background: var(--surface-subtle); border-color: var(--border-subtle);">
+                  <div class="flex items-center gap-1"><kbd>Ctrl</kbd><span class="text-xs opacity-60">+</span><kbd>L</kbd></div>
+                  <div class="text-xs font-medium" style="color: var(--text-secondary);">Focus scan log</div>
+                </div>
+              </div>
+
+              <!-- Emerald-tinted Tip Callout -->
+              <div class="callout callout-tip">
+                <div class="callout-title flex items-center gap-2 text-xs font-bold uppercase tracking-wider mb-1">
+                  <svg class="w-4 h-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M15.09 14c.18-.98.65-1.74 1.41-2.5A4.65 4.65 0 0 0 18 8 6 6 0 0 0 6 8c0 1 .23 2.23 1.5 3.5A4.61 4.61 0 0 1 8.91 14"/></svg>
+                  Quick Tip
+                </div>
+                <p class="text-[0.88rem] leading-relaxed" style="color: var(--text-body);">
+                  <em>Open Court Sites</em> only opens your browser to the handdowns month list and NYSCEF CaseSearch — it fetches nothing itself.
+                  Only the <strong>Connect</strong> button fetches the month list and refreshes every month's cached document listing from the live site.
+                </p>
+              </div>
+            </section>
+
+            <!-- RUNNING DOCUMENT FOOTER -->
+            <footer class="pt-5 mt-8 border-t flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]"
+                    style="border-color: var(--border-subtle); color: var(--text-muted);">
+              <span class="font-medium">BPM Court AutoScan — NY AD2 (NYSCEF) Workflow Guide</span>
+              <span class="font-mono-code">Collection-Only · Synced with Job Aid &amp; live rules</span>
+            </footer>
+
+          </article>
+        </div>
+      </main>
+    </div>
+  </div>
+
+  <!-- =====================================================================
+       MODE 2: INSIDE PYSIDE6 APP DIALOG FRAME
+       ===================================================================== -->
+  <div class="dialog-shell min-h-[calc(100vh-58px)] items-start justify-center p-3 sm:p-6 md:p-8 no-print">
+    <div class="dialog-window w-full max-w-[1020px] flex flex-col">
+      <!-- Window title bar -->
+      <div class="dialog-chrome-bar flex items-center justify-between px-4 py-2.5 border-b"
+           style="border-color: var(--dialog-chrome-border); color: var(--dialog-chrome-text);">
+        <div class="flex items-center gap-2.5">
+          <span class="inline-flex h-4 w-4 items-center justify-center rounded-sm text-[9px] font-bold text-white"
+                style="background: #0f766e;">B</span>
+          <span class="text-xs font-semibold tracking-tight">New York — AD2 (NYSCEF) Workflow Guide</span>
+        </div>
+        <div class="flex items-center gap-1.5 opacity-80">
+          <span class="h-6 w-7 rounded inline-flex items-center justify-center hover:bg-white/10 text-xs">─</span>
+          <span class="h-6 w-7 rounded inline-flex items-center justify-center hover:bg-white/10 text-xs">□</span>
+          <button onclick="setFrame('standalone')" title="Exit dialog preview"
+                  class="h-6 w-7 rounded inline-flex items-center justify-center hover:bg-red-500/80 text-xs">✕</button>
+        </div>
+      </div>
+
+      <!-- Scrollable internal viewport -->
+      <div id="dialog-sheet-mount" class="dialog-scroll-body p-4 sm:p-6"></div>
+
+      <!-- Dialog footer -->
+      <div class="dialog-footer-bar flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-t"
+           style="background: var(--dialog-chrome); border-color: var(--dialog-chrome-border);">
+        <span class="text-[11px] font-mono-code" style="color: #94a3b8;">
+          Synced with rules.py, docket_list.py, motion_list.py, ny_ad2.yaml
+        </span>
+        <button onclick="setFrame('standalone')"
+                class="text-xs font-semibold px-4 py-1.5 rounded-md border hover:opacity-90 transition"
+                style="background: #334155; border-color: #475569; color: #f8fafc;">
+          Close
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Copy toast -->
+  <div id="toast">Copied to clipboard</div>
+
+  <script>
+    // -----------------------------------------------------------------------
+    // THEME & FRAME TOGGLES
+    // -----------------------------------------------------------------------
+    const htmlEl = document.documentElement;
+    const guideDoc = document.getElementById('guide-document');
+    const standaloneMount = document.getElementById('standalone-sheet-mount');
+    const dialogMount = document.getElementById('dialog-sheet-mount');
+
+    function setTheme(theme) {
+      htmlEl.setAttribute('data-theme', theme);
+      document.getElementById('btn-theme-light').classList.toggle('active', theme === 'light');
+      document.getElementById('btn-theme-dark').classList.toggle('active', theme === 'dark');
+    }
+
+    function setFrame(frame) {
+      htmlEl.setAttribute('data-frame', frame);
+      document.getElementById('btn-frame-standalone').classList.toggle('active', frame === 'standalone');
+      document.getElementById('btn-frame-dialog').classList.toggle('active', frame === 'dialog');
+      // Move the single live document node between standalone and dialog mounts
+      // so search highlights and event listeners stay 100% consistent.
+      if (frame === 'dialog') {
+        dialogMount.appendChild(guideDoc);
+        dialogMount.scrollTop = 0;
+      } else {
+        standaloneMount.appendChild(guideDoc);
+      }
+    }
+
+    // -----------------------------------------------------------------------
+    // COPY URL HELPER (uses execCommand fallback for iFrame safety)
+    // -----------------------------------------------------------------------
+    let toastTimer = null;
+    function showToast(message) {
+      const toast = document.getElementById('toast');
+      toast.textContent = message;
+      toast.classList.add('show');
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => toast.classList.remove('show'), 2200);
+    }
+
+    function copyText(text, msg) {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try {
+        document.execCommand('copy');
+        showToast(msg || 'Copied to clipboard');
+      } catch (e) {
+        showToast('Copy failed — select manually');
+      }
+      document.body.removeChild(ta);
+    }
+
+    // -----------------------------------------------------------------------
+    // MOBILE TOC TOGGLE
+    // -----------------------------------------------------------------------
+    function toggleMobileToc() {
+      const nav = document.getElementById('toc-nav');
+      nav.classList.toggle('hidden');
+    }
+
+    // -----------------------------------------------------------------------
+    // SCROLL-SPY FOR OUTLINE SIDEBAR
+    // -----------------------------------------------------------------------
+    const tocLinks = Array.from(document.querySelectorAll('.toc-link'));
+    const sections = tocLinks
+      .map(link => document.getElementById(link.getAttribute('data-target')))
+      .filter(Boolean);
+
+    if ('IntersectionObserver' in window) {
+      const observer = new IntersectionObserver(
+        (entries) => {
+          entries.forEach((entry) => {
+            if (entry.isIntersecting) {
+              const id = entry.target.getAttribute('id');
+              tocLinks.forEach((l) => l.classList.toggle('active', l.getAttribute('data-target') === id));
+            }
+          });
+        },
+        { rootMargin: '-18% 0px -65% 0px', threshold: 0.01 }
+      );
+      sections.forEach((sec) => observer.observe(sec));
+    }
+
+    // -----------------------------------------------------------------------
+    // LIGHTWEIGHT SEARCH & HIGHLIGHT
+    // -----------------------------------------------------------------------
+    const searchMeta = document.getElementById('search-meta');
+    const searchClear = document.getElementById('search-clear');
+
+    function removeHighlights(root) {
+      const marks = root.querySelectorAll('mark.search-hit');
+      marks.forEach((mark) => {
+        const parent = mark.parentNode;
+        parent.replaceChild(document.createTextNode(mark.textContent), mark);
+        parent.normalize();
+      });
+    }
+
+    function highlightText(root, query) {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
+        acceptNode(node) {
+          if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
+          const tag = node.parentNode && node.parentNode.tagName;
+          if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'MARK') return NodeFilter.FILTER_REJECT;
+          return NodeFilter.FILTER_ACCEPT;
+        }
+      });
+      const escaped = query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(escaped, 'gi');
+      const nodes = [];
+      let current;
+      while ((current = walker.nextNode())) {
+        if (regex.test(current.nodeValue)) nodes.push(current);
+        regex.lastIndex = 0;
+      }
+
+      let count = 0;
+      let firstMark = null;
+      nodes.forEach((textNode) => {
+        const frag = document.createDocumentFragment();
+        let lastIndex = 0;
+        const text = textNode.nodeValue;
+        text.replace(regex, (match, offset) => {
+          frag.appendChild(document.createTextNode(text.slice(lastIndex, offset)));
+          const mark = document.createElement('mark');
+          mark.className = 'search-hit';
+          mark.textContent = match;
+          frag.appendChild(mark);
+          if (!firstMark) firstMark = mark;
+          count++;
+          lastIndex = offset + match.length;
+        });
+        frag.appendChild(document.createTextNode(text.slice(lastIndex)));
+        textNode.parentNode.replaceChild(frag, textNode);
+      });
+      return { count, firstMark };
+    }
+
+    function handleSearch(rawQuery) {
+      const query = rawQuery.trim();
+      removeHighlights(guideDoc);
+      if (!query) {
+        searchClear.classList.add('hidden');
+        searchMeta.classList.add('hidden');
+        return;
+      }
+      searchClear.classList.remove('hidden');
+      const { count, firstMark } = highlightText(guideDoc, query);
+      searchMeta.classList.remove('hidden');
+      searchMeta.textContent = count === 0
+        ? `No matches for "${query}"`
+        : `${count} match${count === 1 ? '' : 'es'} highlighted`;
+      if (firstMark) {
+        firstMark.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+    }
+
+    function clearSearch() {
+      const input = document.getElementById('search-input');
+      input.value = '';
+      handleSearch('');
+      input.focus();
+    }
+  </script>
+</body>
+</html>

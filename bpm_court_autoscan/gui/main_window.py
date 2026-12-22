@@ -1,0 +1,1168 @@
+"""Main application window: header bar, court bar, and 4 collection tabs."""
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import (
+    QCloseEvent,
+    QColor,
+    QDesktopServices,
+    QFont,
+    QGuiApplication,
+    QKeySequence,
+    QPainter,
+    QPaintEvent,
+    QPixmap,
+    QResizeEvent,
+    QScreen,
+    QShortcut,
+    QStandardItemModel,
+)
+from PySide6.QtWidgets import (
+    QApplication,
+    QCheckBox,
+    QComboBox,
+    QFrame,
+    QHBoxLayout,
+    QLabel,
+    QMainWindow,
+    QLayout,
+    QMenu,
+    QMessageBox,
+    QPushButton,
+    QSizePolicy,
+    QStackedWidget,
+    QTabBar,
+    QTableWidget,
+    QVBoxLayout,
+    QWidget,
+    QWidgetAction,
+)
+
+from bpm_court_autoscan import APP_TITLE, __version__, default_config_path, app_root
+from bpm_court_autoscan.browser_session import open_in_msedge_immediately
+from bpm_court_autoscan.gui.accuracy_tab import AccuracyTab
+from bpm_court_autoscan.gui.collect_tab import CollectTab
+from bpm_court_autoscan.gui.hub_tab import HubTab
+from bpm_court_autoscan.gui.later_check_tab import LaterCheckTab
+from bpm_court_autoscan.gui.responsive import compute_ui_scale, scale_margins, scale_px
+from bpm_court_autoscan.gui.settings_dialog import (
+    AboutDialog,
+    SettingsDialog,
+)
+from bpm_court_autoscan.gui.ny_workflow_guide import NYWorkflowGuideDialog
+from bpm_court_autoscan.gui.theme import build_stylesheet, mono_font
+from bpm_court_autoscan.gui.worker import ConnectBrowserWorker, UpdateCheckWorker
+from bpm_court_autoscan.gui.collect_tab import CollectTab
+from bpm_court_autoscan.settings import default_settings_path, load_settings, save_settings
+from bpm_court_autoscan.store import load_config, resolve_log_dir
+
+NY_AD2_COURT_LABEL = "New York — AD2 (NYSCEF)"
+
+
+class _DotsMenuButton(QPushButton):
+    """Square icon button that paints three crisp, centered vertical dots."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__("", parent)
+        self.setObjectName("MenuButton")
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip("More options")
+        self._dot_radius = 1.9
+        self._dot_spacing = 5.5
+        self.set_scaled_size(1.0)
+
+    def set_scaled_size(self, scale: float) -> None:
+        side = scale_px(34, scale)
+        self.setFixedSize(side, side)
+        radius = scale_px(7, scale)
+        self.setStyleSheet(
+            "QPushButton#MenuButton {"
+            "  background-color: #212936;"
+            "  border: 1px solid #2e3848;"
+            f"  border-radius: {radius}px;"
+            "  padding: 0px;"
+            "}"
+            "QPushButton#MenuButton:hover {"
+            "  background-color: #283242;"
+            "  border-color: #3d4b61;"
+            "}"
+            "QPushButton#MenuButton:pressed {"
+            "  background-color: #1a212e;"
+            "}"
+        )
+        self._dot_radius = max(1.2, 1.9 * scale)
+        self._dot_spacing = max(3.0, 5.5 * scale)
+        self.update()
+
+    def sizeHint(self) -> QSize:
+        # setFixedSize controls the real size; the QSS-derived default
+        # sizeHint otherwise inflates past the fixed width.
+        return QSize(self.width(), self.height())
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor("#e2e8f0"))
+        cx = self.width() / 2.0
+        cy = self.height() / 2.0
+        radius = self._dot_radius
+        spacing = self._dot_spacing
+        for dy in (-spacing, 0.0, spacing):
+            painter.drawEllipse(
+                int(round(cx - radius)),
+                int(round(cy + dy - radius)),
+                int(round(radius * 2)),
+                int(round(radius * 2)),
+            )
+        painter.end()
+
+
+class MainWindow(QMainWindow):
+    """Top-level BPM Court Scanner desktop window (collection only)."""
+
+    _SPINNER_FRAMES = ("◐", "◓", "◑", "◒")
+
+    def __init__(
+        self,
+        config_path: Path | None = None,
+        settings_path: Path | None = None,
+        parent: QWidget | None = None,
+    ) -> None:
+        super().__init__(parent)
+        self.config_path = Path(config_path) if config_path else default_config_path()
+        self.settings_path = Path(settings_path) if settings_path else default_settings_path()
+
+        self.config = load_config(self.config_path)
+        self.user_settings, settings_notice = load_settings(self.settings_path)
+        self._apply_user_settings_to_config()
+
+        self._connected = False
+        self._connecting = False
+        self._connect_failed = False
+        self._connect_worker: ConnectBrowserWorker | None = None
+        self._workflow_guide_dlg: NYWorkflowGuideDialog | None = None
+        self._spinner_idx = 0
+
+        self._connect_timer = QTimer(self)
+        self._connect_timer.setInterval(120)
+        self._connect_timer.timeout.connect(self._advance_connect_spinner)
+
+        self.setWindowTitle(APP_TITLE)
+        self.setMinimumSize(940, 600)
+
+        screen = self.screen() or QGuiApplication.primaryScreen()
+        if screen is not None:
+            avail = screen.availableGeometry()
+            target_w = min(1380, int(avail.width() * 0.94))
+            target_h = min(860, int(avail.height() * 0.92))
+            self.resize(max(940, target_w), max(600, target_h))
+        else:
+            self.resize(1380, 860)
+
+        self._ui_scale = compute_ui_scale(screen, self.size())
+        app = QApplication.instance()
+        if app is not None:
+            app.setProperty("bpm_ui_scale", self._ui_scale)
+        self._build_ui()
+        self._layout_metrics = [
+            (
+                layout,
+                (
+                    layout.contentsMargins().left(),
+                    layout.contentsMargins().top(),
+                    layout.contentsMargins().right(),
+                    layout.contentsMargins().bottom(),
+                ),
+                layout.spacing(),
+            )
+            for layout in self.findChildren(QLayout)
+        ]
+        self.statusBar().hide()
+        self._bind_shortcuts()
+        self._set_connect_buttons()
+
+        self._apply_ui_scale()
+        window_handle = self.windowHandle()
+        if window_handle is not None:
+            window_handle.screenChanged.connect(self._on_screen_changed)
+
+        if settings_notice:
+            self.set_status(settings_notice)
+            self.collect_tab.append_log(settings_notice)
+
+        # Opt-in launch update check (default off — no network activity on launch).
+        if self.user_settings.get("check_updates_on_launch"):
+            self._check_for_updates(on_launch=True)
+
+        # Live automatic update notifications: one quiet background check
+        # shortly after the window shows, then every 30 minutes. Background
+        # checks never pop dialogs — they only raise the UpdateBanner when a
+        # newer release exists (explicit user request; supersedes the
+        # no-network-on-launch rule for this single opt-out-able check).
+        self._update_timer = QTimer(self)
+        self._update_timer.setInterval(30 * 60 * 1000)
+        self._update_timer.timeout.connect(
+            lambda: self._check_for_updates(background=True)
+        )
+        QTimer.singleShot(90_000, lambda: self._check_for_updates(background=True))
+        self._update_timer.start()
+
+    # --- Responsive scaling -------------------------------------------------
+
+    def resizeEvent(self, event: QResizeEvent) -> None:
+        super().resizeEvent(event)
+        self._maybe_update_ui_scale()
+
+    def event(self, event: QEvent) -> bool:
+        result = super().event(event)
+        if event.type() in (QEvent.Type.Show, QEvent.Type.ScreenChangeInternal):
+            self._maybe_update_ui_scale()
+        return result
+
+    def _on_screen_changed(self, screen: QScreen) -> None:
+        self._maybe_update_ui_scale()
+
+    def _maybe_update_ui_scale(self) -> None:
+        if not hasattr(self, "_layout_metrics"):
+            return
+        scale = compute_ui_scale(self.screen(), self.size())
+        if abs(scale - self._ui_scale) < 0.01:
+            return
+        self._apply_ui_scale()
+
+    def _style_header_menu_button(self, button: QPushButton, scale: float) -> None:
+        radius = f"{scale_px(6, scale)}px"
+        padding = f"{scale_px(5, scale)}px {scale_px(10, scale)}px"
+        if button.objectName() == "DangerButton":
+            button.setStyleSheet(
+                "QPushButton#DangerButton {"
+                "  background-color: #2c1820;"
+                "  border: 1px solid #5c2633;"
+                f"  border-radius: {radius};"
+                "  color: #f87171;"
+                "  font-weight: 600;"
+                "  text-align: left;"
+                f"  padding: {padding};"
+                f"  margin-bottom: {scale_px(3, scale)}px;"
+                "}"
+                "QPushButton#DangerButton:hover {"
+                "  background-color: #3b1e29;"
+                "  border-color: #7f2d3f;"
+                "  color: #fca5a5;"
+                "}"
+            )
+        else:
+            button.setStyleSheet(
+                "QPushButton {"
+                "  background-color: transparent;"
+                "  border: 1px solid transparent;"
+                f"  border-radius: {radius};"
+                "  color: #cbd5e1;"
+                "  font-weight: 500;"
+                "  text-align: left;"
+                f"  padding: {padding};"
+                "}"
+                "QPushButton:hover {"
+                "  background-color: #283242;"
+                "  color: #f8fafc;"
+                "}"
+            )
+
+    def _connect_dot_diameter(self, scale: float) -> int:
+        return max(4, (scale_px(8, scale) // 2) * 2)
+
+    def _connect_dot_color(self) -> str:
+        if self._connected:
+            return "#10b981"
+        if self._connect_failed:
+            return "#ef4444"
+        return "#64748b" if self._active_court() is None else "#94a3b8"
+
+    def _apply_ui_scale(self) -> None:
+        scale = compute_ui_scale(self.screen(), self.size())
+        previous_scale = self._ui_scale
+        self._ui_scale = scale
+
+        app = QApplication.instance()
+        if app is not None:
+            app.setStyleSheet(build_stylesheet(scale))
+            app.setProperty("bpm_ui_scale", scale)
+
+        if hasattr(self, "app_badge"):
+            self._set_badge_pixmap(scale_px(36, scale))
+        if hasattr(self, "menu_btn"):
+            self.menu_btn.set_scaled_size(scale)
+        if hasattr(self, "menu"):
+            self.menu.setStyleSheet(
+                "QMenu#HeaderMenu {"
+                "  background-color: #1a212e;"
+                "  border: 1px solid #2e3848;"
+                f"  border-radius: {scale_px(8, scale)}px;"
+                f"  padding: {scale_px(6, scale)}px;"
+                "}"
+            )
+        if hasattr(self, "menu"):
+            menu_buttons = [
+                action.defaultWidget()
+                for action in self.menu.actions()
+                if isinstance(action.defaultWidget(), QPushButton)
+            ]
+            for button in menu_buttons:
+                self._style_header_menu_button(button, scale)
+                button.setSizePolicy(
+                    QSizePolicy.Policy.Preferred, button.sizePolicy().verticalPolicy()
+                )
+            menu_width = max(
+                [scale_px(168, scale)]
+                + [button.sizeHint().width() for button in menu_buttons]
+            )
+            for button in menu_buttons:
+                button.setMinimumWidth(menu_width)
+
+        if hasattr(self, "_layout_metrics"):
+            for layout, margins, spacing in self._layout_metrics:
+                layout.setContentsMargins(*scale_margins(margins, scale))
+                if spacing >= 0:
+                    layout.setSpacing(scale_px(spacing, scale))
+
+        self._rescale_monospace_fonts(scale, previous_scale)
+
+        for button in self.findChildren(QPushButton):
+            if isinstance(button, _DotsMenuButton):
+                continue
+            button.setSizePolicy(
+                QSizePolicy.Policy.Preferred, button.sizePolicy().verticalPolicy()
+            )
+            button.setMinimumWidth(0)
+        for checkbox in self.findChildren(QCheckBox):
+            checkbox.setSizePolicy(
+                QSizePolicy.Policy.Preferred, checkbox.sizePolicy().verticalPolicy()
+            )
+            checkbox.setMinimumWidth(0)
+
+        if hasattr(self, "connect_dot"):
+            dot = self._connect_dot_diameter(scale)
+            self.connect_dot.setFixedSize(dot, dot)
+            color = self._connect_dot_color()
+            self.connect_dot.setStyleSheet(
+                f"background-color: {color}; border-radius: {dot // 2}px; border: none;"
+            )
+            btn_inner = self.connect_btn.layout()
+            if btn_inner is not None:
+                btn_inner.setContentsMargins(*scale_margins((12, 6, 12, 6), scale))
+                btn_inner.setSpacing(scale_px(6, scale))
+                constraint = QHBoxLayout.SizeConstraint.SetFixedSize
+                if btn_inner.sizeConstraint() == constraint:
+                    btn_inner.activate()
+            self._sync_connect_btn_size()
+        if hasattr(self, "collect_tab"):
+            self.collect_tab.splitter.setHandleWidth(scale_px(12, scale))
+            icon_side = scale_px(14, scale)
+            self.collect_tab.expand_log_btn.setIconSize(QSize(icon_side, icon_side))
+
+    def _rescale_monospace_fonts(self, scale: float, previous_scale: float) -> None:
+        for widget in self.findChildren(QWidget):
+            font = widget.font()
+            if font.styleHint() == QFont.StyleHint.Monospace:
+                base_size = max(6, round(font.pointSizeF() / previous_scale))
+                widget.setFont(mono_font(base_size, scale))
+
+        for table in self.findChildren(QTableWidget):
+            for row in range(table.rowCount()):
+                for column in range(table.columnCount()):
+                    item = table.item(row, column)
+                    if item is None:
+                        continue
+                    font = item.font()
+                    if font.styleHint() == QFont.StyleHint.Monospace:
+                        base_size = max(6, round(font.pointSizeF() / previous_scale))
+                        item.setFont(mono_font(base_size, scale))
+
+    # ------------------------------------------------------------------------
+
+    def _apply_user_settings_to_config(self) -> None:
+        out_cfg = self.config.setdefault("output", {})
+        if self.user_settings.get("output_dir"):
+            out_cfg["dir"] = self.user_settings["output_dir"]
+        if self.user_settings.get("log_dir"):
+            out_cfg["log_dir"] = self.user_settings["log_dir"]
+        browser_cfg = self.config.setdefault("browser", {})
+        if "browser_executable" in self.user_settings:
+            browser_cfg["executable_path"] = self.user_settings["browser_executable"] or None
+
+    def _set_badge_pixmap(self, side: int) -> None:
+        """Size the header badge to ``side`` px; the QSS border takes 1px per
+        edge, so the pixmap must fit the inner area or sizeHint exceeds width."""
+        self.app_badge.setFixedSize(side, side)
+        if not self._badge_icon_path.exists():
+            self.app_badge.setText("⚖")
+            return
+        pix = QPixmap(str(self._badge_icon_path))
+        inner = max(4, side - 2)
+        self.app_badge.setPixmap(
+            pix.scaled(
+                inner,
+                inner,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
+
+    def _build_ui(self) -> None:
+        central = QWidget()
+        self.setCentralWidget(central)
+        main_layout = QVBoxLayout(central)
+        main_layout.setContentsMargins(12, 10, 12, 12)
+        main_layout.setSpacing(10)
+
+        # 1. Header bar: icon badge + title + version subtitle, then 3-dot overflow menu
+        header = QFrame()
+        header.setObjectName("HeaderBar")
+        hdr_layout = QHBoxLayout(header)
+        hdr_layout.setContentsMargins(14, 10, 14, 10)
+        hdr_layout.setSpacing(10)
+
+        self.app_badge = QLabel()
+        self.app_badge.setObjectName("AppBadge")
+        self._badge_icon_path = app_root() / "assets" / "app_icon.png"
+        self._set_badge_pixmap(36)
+        self.app_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        hdr_layout.addWidget(self.app_badge)
+
+        title_block = QVBoxLayout()
+        title_block.setContentsMargins(0, 0, 0, 0)
+        title_block.setSpacing(1)
+        title_lbl = QLabel(APP_TITLE)
+        title_lbl.setObjectName("TitleLabel")
+        title_block.addWidget(title_lbl)
+        subtitle_lbl = QLabel(f"v{__version__} • Live")
+        subtitle_lbl.setObjectName("VersionLabel")
+        title_block.addWidget(subtitle_lbl)
+        hdr_layout.addLayout(title_block)
+
+        hdr_layout.addStretch()
+
+        self.menu_btn = _DotsMenuButton(self)
+
+        self.menu = QMenu(self)
+        self.menu.setObjectName("HeaderMenu")
+        self.menu.setStyleSheet(
+            "QMenu#HeaderMenu {"
+            "  background-color: #1a212e;"
+            "  border: 1px solid #2e3848;"
+            "  border-radius: 8px;"
+            "  padding: 6px;"
+            "}"
+        )
+
+        def _add_menu_button(
+            text: str,
+            handler: Any,
+            *,
+            danger: bool = False,
+        ) -> QPushButton:
+            action = QWidgetAction(self.menu)
+            btn = QPushButton(text)
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.setMinimumWidth(168)
+            if danger:
+                btn.setObjectName("DangerButton")
+                btn.setStyleSheet(
+                    "QPushButton#DangerButton {"
+                    "  background-color: #2c1820;"
+                    "  border: 1px solid #5c2633;"
+                    "  border-radius: 6px;"
+                    "  color: #f87171;"
+                    "  font-weight: 600;"
+                    "  text-align: left;"
+                    "  padding: 7px 12px;"
+                    "  margin-bottom: 3px;"
+                    "}"
+                    "QPushButton#DangerButton:hover {"
+                    "  background-color: #3b1e29;"
+                    "  border-color: #7f2d3f;"
+                    "  color: #fca5a5;"
+                    "}"
+                )
+            else:
+                btn.setStyleSheet(
+                    "QPushButton {"
+                    "  background-color: transparent;"
+                    "  border: 1px solid transparent;"
+                    "  border-radius: 6px;"
+                    "  color: #cbd5e1;"
+                    "  font-weight: 500;"
+                    "  text-align: left;"
+                    "  padding: 7px 12px;"
+                    "}"
+                    "QPushButton:hover {"
+                    "  background-color: #283242;"
+                    "  color: #f8fafc;"
+                    "}"
+                )
+
+            def _triggered() -> None:
+                self.menu.close()
+                handler()
+
+            btn.clicked.connect(_triggered)
+            action.setDefaultWidget(btn)
+            self.menu.addAction(action)
+            return btn
+
+        self.clear_btn = _add_menu_button(
+            "🗑  Clear / Reset All",
+            self._on_menu_clear_clicked,
+            danger=True,
+        )
+        self.logs_btn = _add_menu_button("▤  Logs", self._open_logs_folder)
+        self.check_updates_btn = _add_menu_button("↻  Check for Updates", self._check_for_updates)
+        self.about_btn = _add_menu_button("ⓘ  About", self._open_about)
+
+        self.menu_btn.clicked.connect(self._show_header_menu)
+        hdr_layout.addWidget(self.menu_btn)
+
+        main_layout.addWidget(header)
+
+        # 2. Navigation tab bar row (placed ABOVE Assigned Court card)
+        self.tab_bar = QTabBar()
+        self.tab_bar.setExpanding(False)
+        self.tab_bar.setDrawBase(False)
+        self.tab_bar.addTab("Manual Court Collection")
+        self.tab_bar.addTab("Collected Hub")
+        self.tab_bar.addTab("Later Check   +0")
+        self.tab_bar.addTab("Accuracy   • 0")
+        main_layout.addWidget(self.tab_bar)
+
+        # 3. Assigned Court card: full-width, directly under the navigation tabs
+        self.court_bar = QFrame()
+        self.court_bar.setObjectName("CourtBar")
+        court_card_layout = QVBoxLayout(self.court_bar)
+        court_card_layout.setContentsMargins(14, 10, 14, 10)
+        court_card_layout.setSpacing(8)
+
+        step1_row = QHBoxLayout()
+        step1_row.setContentsMargins(0, 0, 0, 0)
+        self.step1_pill = QLabel("1. Select an assigned court and click Connect")
+        self.step1_pill.setObjectName("StepGuidePill")
+        step1_row.addWidget(self.step1_pill)
+        step1_row.addStretch()
+        court_card_layout.addLayout(step1_row)
+
+        court_layout = QHBoxLayout()
+        court_layout.setContentsMargins(0, 0, 0, 0)
+        court_layout.setSpacing(10)
+
+        court_lbl = QLabel("Assigned Court:")
+        court_lbl.setObjectName("SecondaryLabel")
+        court_layout.addWidget(court_lbl)
+
+        self.court_combo = QComboBox()
+        self.court_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
+        )
+        self._populate_court_dropdown()
+        self.court_combo.currentIndexChanged.connect(self._on_court_selection_changed)
+        court_layout.addWidget(self.court_combo)
+
+        self.connect_btn = QPushButton()
+        self.connect_btn.setObjectName("ConnectButton")
+        self.connect_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.connect_btn.setStyleSheet("QPushButton#ConnectButton { padding: 0px; }")
+        self.connect_btn.clicked.connect(self._on_connect_clicked)
+
+        btn_inner = QHBoxLayout(self.connect_btn)
+        btn_inner.setContentsMargins(12, 6, 12, 6)
+        btn_inner.setSpacing(6)
+        btn_inner.setSizeConstraint(QHBoxLayout.SizeConstraint.SetFixedSize)
+
+        self.connect_dot = QFrame()
+        self.connect_dot.setFixedSize(8, 8)
+        self.connect_dot.setStyleSheet(
+            "background-color: #64748b; border-radius: 4px; border: none;"
+        )
+        btn_inner.addWidget(self.connect_dot, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.connect_label = QLabel("Connect")
+        self.connect_label.setStyleSheet(
+            "background: transparent; border: none; font-weight: 600; color: #cbd5e1;"
+        )
+        btn_inner.addWidget(self.connect_label, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        court_layout.addWidget(self.connect_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.open_sites_btn = QPushButton("↗  Open Court Sites")
+        self.open_sites_btn.clicked.connect(self._open_court_sites)
+        court_layout.addWidget(self.open_sites_btn)
+
+        self.workflow_guide_btn = QPushButton("📖  NY Workflow Guide")
+        self.workflow_guide_btn.setObjectName("SecondaryButton")
+        self.workflow_guide_btn.setStyleSheet(
+            "QPushButton#SecondaryButton {"
+            "  background-color: transparent;"
+            "  border: 1px solid transparent;"
+            "  color: #cbd5e1;"
+            "  font-weight: 500;"
+            "  text-align: left;"
+            "  padding: 7px 12px;"
+            "}"
+            "QPushButton#SecondaryButton:hover {"
+            "  background-color: #283242;"
+            "  color: #f8fafc;"
+            "}"
+        )
+        self.workflow_guide_btn.clicked.connect(self._open_workflow_guide_dialog)
+        self.workflow_guide_btn.setVisible(False)
+        court_layout.addWidget(self.workflow_guide_btn)
+        court_layout.addStretch()
+
+        court_card_layout.addLayout(court_layout)
+        main_layout.addWidget(self.court_bar)
+
+        # 3.5 Update banner: hidden until a newer GitHub release is found.
+        self.update_banner = QFrame()
+        self.update_banner.setObjectName("UpdateBanner")
+        self.update_banner.setVisible(False)
+        banner_layout = QHBoxLayout(self.update_banner)
+        banner_layout.setContentsMargins(14, 8, 14, 8)
+        banner_layout.setSpacing(10)
+
+        badge = QLabel("↑")
+        badge.setObjectName("UpdateBannerBadge")
+        badge.setFixedSize(18, 18)
+        badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        banner_layout.addWidget(badge, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        banner_msg = QLabel("Update available:")
+        banner_msg.setObjectName("UpdateBannerTitle")
+        banner_layout.addWidget(banner_msg, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.update_banner_version = QLabel("")
+        self.update_banner_version.setObjectName("UpdateBannerDetail")
+        banner_layout.addWidget(self.update_banner_version, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.update_banner_build = QLabel("")
+        self.update_banner_build.setObjectName("UpdateBannerMuted")
+        banner_layout.addWidget(self.update_banner_build, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        banner_layout.addStretch()
+
+        self.update_banner_open_btn = QPushButton("View Update")
+        self.update_banner_open_btn.setObjectName("PrimaryButton")
+        self.update_banner_open_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_banner_open_btn.setStyleSheet(
+            "QPushButton#PrimaryButton {"
+            "  padding: 4px 12px;"
+            "  font-weight: 600;"
+            "}"
+        )
+        self.update_banner_open_btn.clicked.connect(self._open_update_download_page)
+        banner_layout.addWidget(self.update_banner_open_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.update_banner_dismiss_btn = QPushButton("×")
+        self.update_banner_dismiss_btn.setObjectName("UpdateBannerDismiss")
+        self.update_banner_dismiss_btn.setFixedSize(26, 26)
+        self.update_banner_dismiss_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.update_banner_dismiss_btn.setFlat(True)
+        self.update_banner_dismiss_btn.setToolTip("Dismiss for this session")
+        self.update_banner_dismiss_btn.setStyleSheet(
+            "QPushButton#UpdateBannerDismiss {"
+            "  background: transparent;"
+            "  border: none;"
+            "  border-radius: 6px;"
+            "  color: #94a3b8;"
+            "  font-weight: 600;"
+            "  font-size: 14px;"
+            "  padding: 0px;"
+            "}"
+            "QPushButton#UpdateBannerDismiss:hover {"
+            "  background-color: #283242;"
+            "  color: #f1f5f9;"
+            "}"
+        )
+        self.update_banner_dismiss_btn.clicked.connect(self.update_banner.hide)
+        banner_layout.addWidget(self.update_banner_dismiss_btn, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        main_layout.addWidget(self.update_banner)
+
+        # 4. Stacked tab pages (4 collection tabs)
+        self.tab_stack = QStackedWidget()
+        self.collect_tab = CollectTab(
+            self.config,
+            on_status=self.set_status,
+            on_state_changed=self._refresh_secondary_tabs,
+        )
+        self.collect_tab.months_fetched.connect(self._on_months_fetched)
+        self.hub_tab = HubTab(self.config)
+        self.later_check_tab = LaterCheckTab(self.config)
+        self.accuracy_tab = AccuracyTab(self.config)
+
+        self.tab_stack.addWidget(self.collect_tab)
+        self.tab_stack.addWidget(self.hub_tab)
+        self.tab_stack.addWidget(self.later_check_tab)
+        self.tab_stack.addWidget(self.accuracy_tab)
+
+        self.tab_bar.currentChanged.connect(self._on_tab_changed)
+        main_layout.addWidget(self.tab_stack, 1)
+        self._on_tab_changed(self.tab_bar.currentIndex())
+
+    def _populate_court_dropdown(self) -> None:
+        self.court_combo.addItem("Select a court...")
+        self.court_combo.addItem("New York — AD2 (NYSCEF)")
+        self.court_combo.addItem("Kentucky — C-Track (KYCOA / KYSUP) — coming later")
+        self.court_combo.addItem("Ohio — 2nd District (OHCOA) — coming later")
+
+        model = self.court_combo.model()
+        if isinstance(model, QStandardItemModel):
+            for disabled_row in (2, 3):
+                item = model.item(disabled_row)
+                if item is not None:
+                    item.setEnabled(False)
+        self.court_combo.setMinimumContentsLength(
+            max(len(self.court_combo.itemText(i)) for i in range(self.court_combo.count()))
+        )
+        self.court_combo.setMinimumWidth(max(180, self.court_combo.sizeHint().width()))
+
+    def _bind_shortcuts(self) -> None:
+        QShortcut(QKeySequence("Ctrl+R"), self, activated=self.collect_tab.start_scan)
+        QShortcut(QKeySequence("Ctrl+D"), self, activated=self.collect_tab.download_all_hits)
+        QShortcut(QKeySequence("Esc"), self, activated=self.collect_tab.stop_active_worker)
+        QShortcut(QKeySequence("Ctrl+L"), self, activated=self.collect_tab.scan_log.setFocus)
+
+    def set_status(self, message: str) -> None:
+        """Do not display messages in the bottom QMainWindow status bar."""
+        pass
+
+    def _on_court_selection_changed(self, index: int) -> None:
+        self._connect_failed = False
+        self._set_connect_buttons()
+
+    def _active_court(self) -> str | None:
+        if self.court_combo.currentIndex() <= 0:
+            return None
+        return self.court_combo.currentText()
+
+    def _sync_connect_btn_size(self) -> None:
+        scale = self._ui_scale
+        self.connect_label.adjustSize()
+        dot = self._connect_dot_diameter(scale)
+        gap = scale_px(6, scale)
+        dot_w = (dot + gap) if self.connect_dot.isVisible() else 0
+        # The inner layout is SetFixedSize with unscaled margins, so derive the
+        # width from it directly — a hand-rolled formula drifts out of sync
+        # whenever scale_px rounds differently than the layout's own math.
+        inner = self.connect_btn.layout()
+        if inner is not None:
+            total_w = inner.sizeHint().width()
+        else:
+            margin = scale_px(12, scale)
+            total_w = 2 * margin + dot_w + self.connect_label.sizeHint().width() + scale_px(10, scale)
+        total_h = max(scale_px(30, scale), self.connect_label.sizeHint().height() + 2 * scale_px(6, scale))
+        self.connect_btn.setFixedSize(total_w, total_h)
+
+    def _advance_connect_spinner(self) -> None:
+        self._spinner_idx = (self._spinner_idx + 1) % len(self._SPINNER_FRAMES)
+        frame = self._SPINNER_FRAMES[self._spinner_idx]
+        self.connect_label.setText(f"{frame} Connecting...")
+        self._sync_connect_btn_size()
+
+    def _set_connect_buttons(self) -> None:
+        court = self._active_court()
+        busy = self.collect_tab.is_busy()
+        self.open_sites_btn.setEnabled(court is not None)
+        self.workflow_guide_btn.setVisible(
+            court == NY_AD2_COURT_LABEL
+        )
+        connect_worker_running = (
+            self._connect_worker is not None and self._connect_worker.isRunning()
+        )
+        self.connect_btn.setEnabled(
+            court is not None
+            and not busy
+            and not self._connecting
+            and (self._connected or not connect_worker_running)
+        )
+
+        if self._connecting:
+            self.connect_btn.setToolTip("")
+            if not self._connect_timer.isActive():
+                self._spinner_idx = 0
+                self._connect_timer.start()
+            state = "connecting"
+            self.connect_dot.setVisible(False)
+            self.connect_label.setText(f"{self._SPINNER_FRAMES[self._spinner_idx]} Connecting...")
+            self.connect_label.setStyleSheet(
+                "background: transparent; border: none; font-weight: 600; color: #fbbf24;"
+            )
+        else:
+            if self._connect_timer.isActive():
+                self._connect_timer.stop()
+            self.connect_dot.setVisible(True)
+            if self._connected:
+                state = "connected"
+                dot_color = "#10b981"
+                text_color = "#34d399"
+                label = "Connected"
+                self.connect_btn.setToolTip("Click to disconnect")
+            elif self._connect_failed:
+                state = "failed"
+                dot_color = "#ef4444"
+                text_color = "#f87171"
+                label = "Failed — Retry"
+                self.connect_btn.setToolTip("")
+            else:
+                state = ""
+                dot_color = "#64748b" if court is None else "#94a3b8"
+                text_color = "#64748b" if court is None else "#cbd5e1"
+                label = "Connect"
+                self.connect_btn.setToolTip("")
+
+            dot = self._connect_dot_diameter(self._ui_scale)
+            self.connect_dot.setFixedSize(dot, dot)
+            self.connect_dot.setStyleSheet(
+                f"background-color: {dot_color}; border-radius: {dot // 2}px; border: none;"
+            )
+            self.connect_label.setText(label)
+            self.connect_label.setStyleSheet(
+                f"background: transparent; border: none; font-weight: 600; color: {text_color};"
+            )
+
+        self.connect_btn.setProperty("state", state)
+        self.connect_btn.style().unpolish(self.connect_btn)
+        self.connect_btn.style().polish(self.connect_btn)
+        self._sync_connect_btn_size()
+
+    def _on_connect_clicked(self) -> None:
+        if self._active_court() is None:
+            self.set_status("Select a court before connecting.")
+            return
+        if self._connected:
+            self._disconnect_court_browser()
+            return
+        if self._connecting or (
+            self._connect_worker is not None and self._connect_worker.isRunning()
+        ):
+            return
+
+        self._connected = False
+        self._connect_failed = False
+        self._connecting = True
+        self._set_connect_buttons()
+        message = "Connecting to handdowns page…"
+        self.set_status(message)
+        self.collect_tab.append_log(message, "PROCESSING")
+
+        worker = ConnectBrowserWorker(self.config, parent=self)
+        self._connect_worker = worker
+        worker.log_message.connect(
+            lambda msg: self.collect_tab.append_log(msg, "INFO")
+        )
+        worker.months_loaded.connect(self._on_connect_months_loaded)
+        worker.state_updated.connect(self.collect_tab._on_state_updated)
+        worker.failed.connect(self._on_connect_failed)
+        worker.browser_closed.connect(self._on_connect_browser_closed)
+        worker.verification_required.connect(
+            self.collect_tab._on_verification_required
+        )
+        worker.verification_cleared.connect(
+            self.collect_tab._on_verification_cleared
+        )
+        worker.retrieval_phase_changed.connect(
+            self.collect_tab.set_retrieval_phase
+        )
+        worker.finished.connect(self._on_connect_worker_finished)
+        worker.start()
+
+    def _on_months_fetched(self, count: int) -> None:
+        self._connecting = False
+        self._connected = count > 0
+        self._connect_failed = count <= 0
+        self._set_connect_buttons()
+        if count > 0:
+            message = f"Connected — {count} months available"
+        else:
+            message = "Connection failed — click Connect to retry"
+        self.set_status(message)
+
+    def _on_connect_months_loaded(self, months: list[Any]) -> None:
+        self.collect_tab._on_months_loaded(months)
+        self._connecting = False
+        self._connected = True
+        self._connect_failed = False
+        self._set_connect_buttons()
+        self.set_status(f"Connected — {len(months)} months available")
+
+    def _on_connect_failed(self, error: str) -> None:
+        self._connecting = False
+        self._connected = False
+        self._connect_failed = True
+        self.collect_tab.append_log(f"Connection failed: {error}", "ERROR")
+        self._set_connect_buttons()
+        self.set_status("Connection failed — click Connect to retry")
+
+    def _on_connect_browser_closed(self) -> None:
+        if self._connected:
+            return
+        self._connecting = False
+        self._connected = False
+        self._connect_failed = False
+        self.collect_tab.clear_connection()
+        self.collect_tab.append_log("Court browser closed.", "INFO")
+        self._set_connect_buttons()
+        self.set_status("Disconnected.")
+
+    def _on_connect_worker_finished(self) -> None:
+        worker = self._connect_worker
+        if worker is None:
+            return
+        if worker.isRunning():
+            return
+        self._connect_worker = None
+        if not self._connected:
+            self._connecting = False
+            self._set_connect_buttons()
+
+    def _disconnect_court_browser(self) -> bool:
+        worker = self._connect_worker
+        if worker is not None:
+            worker.request_disconnect()
+            if worker.isRunning() and not worker.wait(10000):
+                message = "Could not close the court browser. Try disconnecting again."
+                self.collect_tab.append_log(message, "ERROR")
+                self.set_status(message)
+                return False
+            adapter = getattr(worker, "adapter", None)
+            if adapter is not None:
+                try:
+                    adapter.terminate_browser()
+                except Exception as exc:
+                    self.collect_tab.append_log(
+                        f"Could not terminate court browser: {exc}", "WARNING"
+                    )
+            self._connect_worker = None
+
+        self.collect_tab.clear_connection()
+        self._connecting = False
+        self._connected = False
+        self._connect_failed = False
+        self._set_connect_buttons()
+        self.set_status("Disconnected.")
+        return True
+
+    def _open_court_sites(self) -> None:
+        if self._active_court() is None:
+            message = "Select a court before opening court sites."
+            self.collect_tab.append_log(message, "WARNING")
+            return
+
+        urls = self.config.get("urls", {})
+        sites = (
+            ("NY handdowns", urls.get("handdowns")),
+            ("NYSCEF CaseSearch", urls.get("case_search")),
+        )
+        missing: list[str] = []
+        open_urls: list[str] = []
+        for label, url in sites:
+            if not url:
+                missing.append(label)
+                continue
+            open_urls.append(url)
+
+        if missing:
+            message = f"Missing URL(s): {', '.join(missing)}"
+            self.collect_tab.append_log(message, "ERROR")
+            return
+
+        # Detached, untracked Edge: if it is missing or fails to launch we
+        # report the error and stop. No worker, queue, or adapter is touched.
+        ok, message = open_in_msedge_immediately(open_urls)
+        self.collect_tab.append_log(message, "INFO" if ok else "ERROR")
+
+    def _on_tab_changed(self, idx: int) -> None:
+        self.tab_stack.setCurrentIndex(idx)
+        self.court_bar.setVisible(idx == 0)
+        if idx == 1:
+            self.hub_tab.reload()
+        elif idx == 2:
+            self.later_check_tab.reload()
+
+    def _refresh_secondary_tabs(self) -> None:
+        self.hub_tab.reload()
+        self.later_check_tab.reload()
+        self._update_tab_counters()
+
+    def _update_tab_counters(self) -> None:
+        later_count = self.later_check_tab.table.rowCount()
+        self.tab_bar.setTabText(2, f"Later Check   +{later_count}")
+        self.tab_bar.setTabText(3, "Accuracy   • 0")
+
+    def _on_menu_clear_clicked(self) -> None:
+        self.collect_tab.clear_screen_and_optionally_state()
+
+    def _show_header_menu(self) -> None:
+        self.menu.adjustSize()
+        pos = self.menu_btn.mapToGlobal(self.menu_btn.rect().bottomLeft())
+        menu_width = self.menu.sizeHint().width()
+        pos.setX(pos.x() - menu_width + self.menu_btn.width())
+        pos.setY(pos.y() + 4)
+        self.menu.exec(pos)
+
+    def _open_logs_folder(self) -> None:
+        log_dir = resolve_log_dir(self.config)
+        log_dir.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(log_dir)))
+
+    # --- Update check -------------------------------------------------------
+
+    def _check_for_updates(self, *, on_launch: bool = False, background: bool = False) -> None:
+        if getattr(self, "_update_worker", None) is not None and self._update_worker.isRunning():
+            return
+        if not on_launch and not background:
+            self.collect_tab.append_log("Checking for updates...")
+            self.check_updates_btn.setEnabled(False)
+        self._update_worker = UpdateCheckWorker(__version__, parent=self)
+        self._update_worker.update_available.connect(self._on_update_available)
+        self._update_worker.up_to_date.connect(
+            lambda: self._on_update_up_to_date(on_launch, background)
+        )
+        self._update_worker.failed.connect(
+            lambda msg: self._on_update_failed(msg, on_launch, background)
+        )
+        self._update_worker.finished.connect(self._update_worker.deleteLater)
+        self._update_worker.finished.connect(lambda: setattr(self, "_update_worker", None))
+        self._update_worker.start()
+
+    def _maybe_check_for_updates_on_launch(self) -> None:
+        if self.user_settings.get("check_updates_on_launch"):
+            self._check_for_updates(on_launch=True)
+
+    def _on_update_available(self, info: Any) -> None:
+        self.check_updates_btn.setEnabled(True)
+        self._last_update_info = info
+        detail = f"v{info.version} (you're on v{__version__})"
+        self.update_banner_version.setText(detail)
+        build_date = getattr(info, "build_date", "") or ""
+        self.update_banner_build.setText(
+            f"Released {build_date}" if build_date else ""
+        )
+        self.update_banner.show()
+        self.collect_tab.append_log(
+            f"Update available: v{info.version} (you're on v{__version__})."
+        )
+
+    def _on_update_up_to_date(self, on_launch: bool = False, background: bool = False) -> None:
+        self.check_updates_btn.setEnabled(True)
+        if background:
+            return
+        self.collect_tab.append_log("You're up to date.")
+        if not on_launch:
+            QMessageBox.information(
+                self,
+                "BPM Court AutoScan",
+                f"You're up to date\n\nBPM Court AutoScan v{__version__} is the latest release.",
+            )
+
+    def _on_update_failed(self, message: str, on_launch: bool = False, background: bool = False) -> None:
+        self.check_updates_btn.setEnabled(True)
+        if background:
+            if "No published release" in message:
+                self.collect_tab.append_log("You're up to date — no newer release on GitHub.", "INFO")
+            else:
+                self.collect_tab.append_log(f"Update check failed: {message}", "WARNING")
+            return
+        if "No published release" in message:
+            self.collect_tab.append_log("You're up to date — no newer release on GitHub.", "INFO")
+        else:
+            self.collect_tab.append_log(f"Update check failed: {message}", "WARNING")
+        if not on_launch and "No published release" not in message:
+            QMessageBox.warning(
+                self,
+                "BPM Court AutoScan",
+                f"Could not check for updates:\n\n{message}",
+            )
+
+    def _open_update_download_page(self) -> None:
+        info = getattr(self, "_last_update_info", None)
+        if info is None:
+            return
+        from bpm_court_autoscan.gui.update_dialog import UpdateDialog
+
+        dlg = UpdateDialog(info, current_version=__version__, parent=self)
+        dlg.exec()
+
+    def _open_about(self) -> None:
+        dlg = AboutDialog(
+            config_path=self.config_path,
+            settings_path=self.settings_path,
+            on_open_settings=self._open_settings,
+            parent=self,
+        )
+        dlg.exec()
+
+    def _open_workflow_guide_dialog(self) -> None:
+        if self._workflow_guide_dlg is None:
+            dlg = NYWorkflowGuideDialog(parent=None)
+            dlg.setWindowModality(Qt.WindowModality.ApplicationModal)
+
+            # Center over MainWindow without tying the native HWND to it
+            target = dlg.geometry()
+            target.moveCenter(self.frameGeometry().center())
+            screen = self.screen() or QGuiApplication.primaryScreen()
+            if screen is not None:
+                avail = screen.availableGeometry()
+                x = max(avail.left(), min(target.left(), avail.right() - target.width()))
+                y = max(avail.top(), min(target.top(), avail.bottom() - target.height()))
+                dlg.move(x, y)
+            else:
+                dlg.move(target.topLeft())
+
+            self._workflow_guide_dlg = dlg
+
+        self._workflow_guide_dlg.exec()
+
+    def _open_settings(self) -> None:
+        dlg = SettingsDialog(self.user_settings, parent=self)
+        if dlg.exec():
+            self.user_settings = dlg.updated_settings(self.user_settings)
+            save_settings(self.user_settings, self.settings_path)
+            self._apply_user_settings_to_config()
+            self.collect_tab.update_config(self.config)
+            self.hub_tab.update_config(self.config)
+            self.later_check_tab.update_config(self.config)
+            self.accuracy_tab.update_config(self.config)
+            self.set_status("Settings saved.")
+
+    def closeEvent(self, event: QCloseEvent) -> None:
+        if self.collect_tab.is_busy():
+            reply = QMessageBox.question(
+                self,
+                "Stop Scan?",
+                "Stop the current scan and close? Progress is saved.",
+            )
+            if reply != QMessageBox.StandardButton.Yes:
+                event.ignore()
+                return
+            self.collect_tab.stop_active_worker()
+            if self.collect_tab._worker is not None:
+                self.collect_tab._worker.wait(10000)
+        if not self._disconnect_court_browser():
+            event.ignore()
+            return
+        if not self.collect_tab.close_month_browser():
+            self.set_status("Close the live month browser and try again.")
+            event.ignore()
+            return
+        if self._workflow_guide_dlg is not None:
+            self._workflow_guide_dlg.close()
+            self._workflow_guide_dlg.deleteLater()
+            self._workflow_guide_dlg = None
+        event.accept()

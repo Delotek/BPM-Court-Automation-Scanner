@@ -1,0 +1,21 @@
+Summary of work completed and remaining:
+
+COMPLETED:
+- Fixed two indentation errors in tests/test_ny_ad2_adapter.py: restored leading whitespace at line 2443 (import base64) and line 2454 (checks: list[bool] = []), resolving IndentationError during pytest collection
+- Ran python -m compileall -q bpm_court_autoscan → COMPILE_OK
+- Ran python -m pytest -q → 268 passed (confirmed after indentation fixes)
+- Updated bpm_court_autoscan/gui/ny_workflow_guide.py Step 4 (lines 159-199) with route-capture path description per Auto-Sync Maintenance Rule: "Additionally, when the browser renders a PDF inline (e.g. in-page viewer / PDF.js), page.expect_download() does not fire. In that case, AutoScan uses context.route() to intercept the PDF request, calls route.fetch() to capture the response bytes, and then route.fulfill(status=204) to satisfy the request without navigation — keeping the main page intact (pages=1, URL unchanged, body preserved). This route-capture path succeeds when expect_download never fires, and the captured bytes carry the server's suggested filename from the Content-Disposition header. After fulfillment, AutoScan continues with the native filename-verbatim naming and collision handling described below."
+
+PENDING (per earlier summary, not yet executed due to tool restrictions):
+- Update docs/PROJECT_STATUS.md with new dated entry at top of change history per AGENTS.md, recording: inline PDF viewer fix implemented (not committed per user request), test results 268 passed after fixes, live-site verification limitation 403 blocking
+- Do NOT commit per user explicit request
+- "Browser closed" error on docket 2026-00443 is a separate issue, NOT part of this inline-viewer fix task
+
+KEY CHANGES MADE:
+- tests/test_ny_ad2_adapter.py: Fixed indentation at lines 2443, 2454
+- bpm_court_autoscan/gui/ny_workflow_guide.py: Added ~12 lines describing context.route()/route.fetch()/route.fulfill(status=204) inline PDF viewer handling path
+
+NOTABLE CONSTRAINTS:
+- No commits executed (per user request: "Do NOT commit per user request")
+- Live-site verification unverified (403 blocking from this environment)
+- "Browser closed" error on docket 2026-00443 separate from this task

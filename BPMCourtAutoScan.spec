@@ -1,0 +1,108 @@
+# -*- mode: python ; coding: utf-8 -*-
+import certifi
+
+# Single-file build: dist/BPMCourtAutoScan.exe (no sibling files required).
+# Read-only resources (config, icon) are bundled inside the exe and extracted
+# to sys._MEIPASS at runtime; user data (PDFs) lives next to the exe under
+# BPMCourtAutoScan_Data\collect\NY_AD2, while state/logs stay in
+# %LOCALAPPDATA%\BPMCourtAutoScan\ and %APPDATA%\BPMCourtAutoScan\_.
+#
+a = Analysis(
+    ['bpm_court_autoscan/app.py'],
+    pathex=[],
+    binaries=[],
+    datas=[
+        ('config/ny_ad2.yaml', 'config'),
+        ('assets/app_icon.ico', 'assets'),
+        ('assets/app_icon.png', 'assets'),
+        # CA bundle for the updater's HTTPS check to api.github.com inside
+        # the frozen exe (updater.py uses it via ssl.create_default_context).
+        (certifi.where(), 'certifi'),
+    ],
+    hiddenimports=['certifi', 'PySide6.QtWebEngineWidgets'],
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=[
+        # Qt/PySide6 modules the app never imports (app uses QtWidgets/QtGui/
+        # QtCore/QtSvg only; collection runs CDP against the user's own Edge).
+        # QtWebEngineWidgets is required by app.py for QWebEngineView.
+        'PySide6.QtWebEngineQuick',
+        'PySide6.QtWebEngineQuick',
+        'PySide6.QtWebChannel',
+        'PySide6.QtWebSockets',
+        'PySide6.QtQuick',
+        'PySide6.QtQuickWidgets',
+        'PySide6.QtQml',
+        'PySide6.Qt3DCore',
+        'PySide6.Qt3DRender',
+        'PySide6.Qt3DInput',
+        'PySide6.Qt3DLogic',
+        'PySide6.Qt3DAnimation',
+        'PySide6.Qt3DExtras',
+        'PySide6.QtMultimedia',
+        'PySide6.QtMultimediaWidgets',
+        'PySide6.QtSql',
+        'PySide6.QtTest',
+        'PySide6.QtDesigner',
+        'PySide6.QtCharts',
+        'PySide6.QtDataVisualization',
+        'PySide6.QtPdf',
+        'PySide6.QtPdfWidgets',
+        'PySide6.QtVirtualKeyboard',
+        'PySide6.QtBluetooth',
+        'PySide6.QtNfc',
+        'PySide6.QtPositioning',
+        'PySide6.QtLocation',
+        'PySide6.QtSensors',
+        'PySide6.QtSerialPort',
+        'PySide6.QtRemoteObjects',
+        'PySide6.QtScxml',
+        'PySide6.QtStateMachine',
+        'PySide6.QtTextToSpeech',
+        # Dev/test/optional packages not used by app code.
+        'pytest',
+        'tkinter',
+        'unittest',
+        'matplotlib',
+        'numpy',
+        'pandas',
+        'PIL',
+    ],
+    noarchive=False,
+    optimize=0,
+)
+pyz = PYZ(a.pure)
+
+# The app drives the user's own Edge/Chrome over CDP and never launches
+# Playwright's downloaded browsers, so drop the ~1 GB of .local-browsers
+# (chromium, headless shell, ffmpeg, winldd) the Playwright hook bundles.
+# driver/node.exe is kept: the Playwright driver process needs it even for
+# connect_over_cdp.
+a.binaries = [b for b in a.binaries if '.local-browsers' not in b[1]]
+a.datas = [d for d in a.datas if '.local-browsers' not in d[1]]
+
+exe = EXE(
+    pyz,
+    a.scripts,
+    a.binaries,
+    a.datas,
+    [],
+    name='BPMCourtAutoScan',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    runtime_tmpdir=None,
+    console=False,
+    disable_windowed_traceback=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon='assets/app_icon.ico',
+    onefile=True,
+)
+
+# Output: 'dist/BPMCourtAutoScan.exe' — a single standalone executable.
