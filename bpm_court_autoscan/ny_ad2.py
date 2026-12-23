@@ -408,7 +408,8 @@ class NYAD2Adapter(CourtAdapter):
         try:
             if "just a moment" in page.title().casefold():
                 return True
-            return page.locator("#challenge-error-text").count() > 0
+            error_el = page.locator("#challenge-error-text")
+            return error_el.count() > 0 and error_el.first.is_visible()
         except PlaywrightError as exc:
             message = str(exc).lower()
             if any(
@@ -528,27 +529,55 @@ class NYAD2Adapter(CourtAdapter):
         return str(selector)
 
     @staticmethod
-    def _has_visible_captcha(page: Page) -> bool:
-        """True only when a rendered, sizeable hCaptcha challenge iframe is on screen.
+    def _detect_verification_kind(page: Page) -> str | None:
+        """Return 'hcaptcha', 'cloudflare', or None if no visible challenge is active."""
+        try:
+            title = (page.title() or "").lower()
+            if "captcha" in title:
+                return "hcaptcha"
+            if "just a moment" in title:
+                return "cloudflare"
+            error_el = page.locator("#challenge-error-text")
+            if error_el.count() > 0 and error_el.first.is_visible():
+                return "cloudflare"
+        except PlaywrightError:
+            return None
 
-        NYSCEF's Case Search page always embeds a *passive* hCaptcha widget that
-        is display:none with a 0x0 box; treating it as a challenge made every
-        scan raise HumanVerificationRequired even though the form was usable.
-        Only the challenge iframe counts: the page also carries always-visible
-        BUTTON.h-captcha elements (the passive widget's anchor buttons) that a
-        class-based match would wrongly flag, so restrict to hcaptcha iframes.
+        checks = (
+            ("hcaptcha", "iframe[src*='hcaptcha']"),
+            ("hcaptcha", "iframe[title*='hCaptcha']"),
+            ("cloudflare", "iframe[src*='challenges.cloudflare.com']"),
+        )
+        for kind, selector in checks:
+            challenges = page.locator(selector)
+            try:
+                count = challenges.count()
+            except PlaywrightError:
+                continue
+            for index in range(count):
+                challenge = challenges.nth(index)
+                try:
+                    if not challenge.is_visible():
+                        continue
+                    if (challenge.get_attribute("aria-hidden") or "").lower() == "true":
+                        continue
+                    box = challenge.bounding_box()
+                    if box is None:
+                        continue
+                    if float(box.get("width", 0)) >= 40 and float(box.get("height", 0)) >= 40:
+                        return kind
+                except PlaywrightError:
+                    continue
+        return None
+
+    @classmethod
+    def _has_visible_captcha(cls, page: Page) -> bool:
+        """True when an active, visible hCaptcha or Cloudflare challenge is on screen.
+
+        Catches both the checkbox widget (~300x74) and the full puzzle modal
+        (~300x400+), while ignoring 0x0 or hidden passive embeds.
         """
-        challenges = page.locator("iframe[src*='hcaptcha']")
-        for index in range(challenges.count()):
-            challenge = challenges.nth(index)
-            if not challenge.is_visible():
-                continue
-            box = challenge.bounding_box()
-            if box is None:
-                continue
-            if float(box.get("width", 0)) > 1 and float(box.get("height", 0)) > 1:
-                return True
-        return False
+        return cls._detect_verification_kind(page) is not None
 
     def fetch_available_months(self) -> list[MonthOption]:
         """Discover available months from links and options on the handdowns page."""
@@ -1025,6 +1054,11 @@ class NYAD2Adapter(CourtAdapter):
             title = (page.title() or "").lower()
             if "captcha" in title:
                 return False
+            url = (page.url or "").lower()
+            # If we are already on the CaseSearchResults page, verification passed
+            # even when there are no matching cases (only Modify Search | New Search).
+            if "casesearchresults" in url or "case search results" in title:
+                return True
             result_selector = self._nyscef_selector("result_link")
             if (
                 result_selector is not None
@@ -1036,6 +1070,16 @@ class NYAD2Adapter(CourtAdapter):
                 inputs = page.locator(input_selector)
                 if inputs.count() and inputs.first.is_visible():
                     return True
+            body_text = (page.locator("body").inner_text() or "").lower()
+            if any(
+                marker in body_text
+                for marker in (
+                    "modify search",
+                    "no cases found",
+                    "no results found",
+                )
+            ):
+                return True
             return False
         except PlaywrightError as exc:
             message = str(exc).lower()
@@ -1085,7 +1129,11 @@ class NYAD2Adapter(CourtAdapter):
             if self._is_navigation_context_error(exc):
                 return "pending"
             raise
-        if "no cases found" in body_text or "no results found" in body_text:
+        if (
+            "no cases found" in body_text
+            or "no results found" in body_text
+            or "modify search" in body_text
+        ):
             return "no_cases"
         return "pending"
 
@@ -1135,13 +1183,15 @@ class NYAD2Adapter(CourtAdapter):
         deadline = time.monotonic() + navigation_timeout / 1000
         verification_attempted = False
         while time.monotonic() < deadline:
-            if self._has_visible_captcha(page):
+            kind = self._detect_verification_kind(page)
+            if kind is not None:
                 if verification_attempted:
                     raise HumanVerificationRequired(
                         "NYSCEF still shows hCaptcha after manual verification; "
                         "stopping without retrying."
                     )
                 verification_attempted = True
+                logger.info("Waiting for %s verification on %s...", kind, docket)
                 callback = self.on_human_verification
                 if callback is None or not callback(
                     docket,
@@ -1201,7 +1251,7 @@ class NYAD2Adapter(CourtAdapter):
         nav_timeout = int(
             self.config.get("timeouts_ms", {}).get("navigation", 30000)
         )
-        submit_nav_timeout = min(nav_timeout, 10000)
+        submit_nav_timeout = min(nav_timeout, 4000)
         try:
             with page.expect_navigation(
                 wait_until="domcontentloaded", timeout=submit_nav_timeout
@@ -1222,7 +1272,7 @@ class NYAD2Adapter(CourtAdapter):
         # page) some seconds after submit; domcontentloaded fires before either
         # exists. Poll instead of judging the first empty snapshot NOT_FOUND.
         grace_ms = int(
-            self.config.get("timeouts_ms", {}).get("search_result_grace_ms", 10000)
+            self.config.get("timeouts_ms", {}).get("search_result_grace_ms", 3000)
         )
         deadline = time.monotonic() + grace_ms / 1000
 
@@ -1237,7 +1287,8 @@ class NYAD2Adapter(CourtAdapter):
                     )
                 return True
 
-            if not self._has_visible_captcha(page):
+            kind = self._detect_verification_kind(page)
+            if kind is None:
                 state = self._wait_for_search_results_markers(page)
                 if state == "match":
                     # Rows exist but the exact docket match is still pending;
@@ -1249,17 +1300,11 @@ class NYAD2Adapter(CourtAdapter):
                 if state == "no_cases":
                     match_result = self._matching_nyscef_result(page, docket)
                     if match_result is None:
-                        logger.info("No matching case found — clicking Modify Search")
-                        submit_selector = self._nyscef_selector("case_search_submit")
-                        if submit_selector is not None:
-                            try:
-                                page.locator(submit_selector).click()
-                            except PlaywrightError as exc:
-                                _selector_error_stop(exc, "Modify Search submit")
+                        logger.info("No matching case found for %s — moving to next docket", docket)
                         return False
                     if time.monotonic() >= deadline:
                         return False
-                    page.wait_for_timeout(250)
+                    page.wait_for_timeout(150)
                     continue
                 if time.monotonic() < deadline:
                     page.wait_for_timeout(250)
@@ -1285,6 +1330,7 @@ class NYAD2Adapter(CourtAdapter):
 
             verification_attempted = True
             post_submit_verification = True
+            logger.info("Waiting for %s verification on %s...", kind, docket)
             callback = self.on_human_verification
             if callback is None or not callback(
                 docket,

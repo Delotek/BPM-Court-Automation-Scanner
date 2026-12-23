@@ -5,6 +5,8 @@ from __future__ import annotations
 import ctypes
 import sys
 from pathlib import Path
+import signal
+signal.signal(signal.SIGINT, signal.SIG_DFL)
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QIcon

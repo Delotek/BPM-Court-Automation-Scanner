@@ -562,6 +562,7 @@ class CollectTab(QWidget):
         self._last_stop_reason: str = ""
         self._last_verification_stop_detail: str = ""
         self._last_status_message: str = ""
+        self._verification_label: str = "Waiting for verification"
 
         self._elapsed_timer = QTimer(self)
         self._elapsed_timer.setInterval(1000)
@@ -1220,7 +1221,7 @@ class CollectTab(QWidget):
         elif mode == "verification":
             dot_color = "#f59e0b"
             status_color_hex = "#fbbf24"
-            status_text = f"Waiting for verification ({pct}%)"
+            status_text = f"{self._verification_label} ({pct}%)"
         elif mode == "stopped":
             dot_color = "#f59e0b"
             status_color_hex = "#fbbf24"
@@ -1277,19 +1278,19 @@ class CollectTab(QWidget):
             )
         elif mode == "verification":
             activity_body = (
-                "Waiting for verification — complete it in the open Google Chrome window."
+                f"{self._verification_label} — complete it in the open Google Chrome window."
             )
         elif mode == "stopped":
             if self._last_stop_reason == "verification":
                 activity_body = self._last_verification_stop_detail or (
-                    "Stopped while waiting for verification. Progress saved."
+                    f"Stopped while {self._verification_label.lower()}. Progress saved."
                 )
             else:
                 activity_body = "Paused by user. Progress saved."
         elif mode == "error":
             if self._last_stop_reason == "verification":
                 activity_body = self._last_verification_stop_detail or (
-                    "Stopped while waiting for verification. Progress saved."
+                    f"Stopped while {self._verification_label.lower()}. Progress saved."
                 )
             else:
                 activity_body = "Error — see Developer Log for details."
@@ -2302,7 +2303,9 @@ class CollectTab(QWidget):
 
     def _on_verification_required(self, location: str) -> None:
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        loc_lower = location.lower()
         if location == "the handdowns page":
+            self._verification_label = "Waiting for verification"
             message = (
                 "Cloudflare is checking the handdowns page automatically; no checkbox may "
                 "appear. Wait for the page to load and the task to resume. If it stays on "
@@ -2310,6 +2313,7 @@ class CollectTab(QWidget):
                 "Google Chrome, or contact NY Courts support."
             )
         else:
+            self._verification_label = "Waiting for hCaptcha"
             message = (
                 f"Manual security verification is waiting on {location}. Complete it in the "
                 "visible browser; the task will resume automatically.\n\n"
@@ -2319,7 +2323,7 @@ class CollectTab(QWidget):
         if self._active_mode in {"scanning", "downloading"}:
             self._active_mode = "verification"
             self._refresh_scan_progress_panel()
-        self._on_status("Waiting for website verification — see Developer Log.")
+        self._on_status(f"{self._verification_label} — see Developer Log.")
 
     def _on_verification_cleared(self, location: str) -> None:
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")

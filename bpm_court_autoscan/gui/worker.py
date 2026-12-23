@@ -17,7 +17,7 @@ from bpm_court_autoscan.motion_list import HandDown, MonthOption
 from bpm_court_autoscan.ny_ad2 import HumanVerificationRequired, NYAD2Adapter
 from bpm_court_autoscan.store import SelectorNotVerified, get_file_logger
 
-VERIFICATION_TIMEOUT_SECONDS = 300  # 5 minutes to solve a challenge
+VERIFICATION_TIMEOUT_SECONDS: float | None = None  # Wait indefinitely until solved or stopped
 
 BROWSER_CLOSED_MESSAGE = "Failed to connect: browser was closed while connecting."
 
@@ -159,19 +159,23 @@ class CollectorWorker(QThread):
         self, docket: str, is_complete: Callable[[], bool]
     ) -> bool:
         self.verification_required.emit(docket)
-        deadline = time.monotonic() + VERIFICATION_TIMEOUT_SECONDS
-        while time.monotonic() < deadline:
+        deadline = (
+            None
+            if VERIFICATION_TIMEOUT_SECONDS is None
+            else time.monotonic() + VERIFICATION_TIMEOUT_SECONDS
+        )
+        while True:
             if is_complete():
                 self.verification_cleared.emit(docket)
                 return True
             if self.stop_event.is_set():
                 return False
-            self.stop_event.wait(1.0)  # 1s poll
-
-        raise HumanVerificationRequired(
-            f"Verification timed out after {VERIFICATION_TIMEOUT_SECONDS // 60} minutes "
-            f"waiting for manual verification on {docket}."
-        )
+            if deadline is not None and time.monotonic() >= deadline:
+                raise HumanVerificationRequired(
+                    f"Verification timed out after {int(VERIFICATION_TIMEOUT_SECONDS) // 60} minutes "
+                    f"waiting for manual verification on {docket}."
+                )
+            self.stop_event.wait(0.25)  # 0.25s poll
 
     def run(self) -> None:
         try:
@@ -207,18 +211,23 @@ class MonthBrowserWorker(QThread):
         self, location: str, is_complete: Callable[[], bool]
     ) -> bool:
         self.verification_required.emit(location)
-        deadline = time.monotonic() + VERIFICATION_TIMEOUT_SECONDS
-        while time.monotonic() < deadline:
+        deadline = (
+            None
+            if VERIFICATION_TIMEOUT_SECONDS is None
+            else time.monotonic() + VERIFICATION_TIMEOUT_SECONDS
+        )
+        while True:
             if is_complete():
                 self.verification_cleared.emit(location)
                 return True
             if self.stop_event.is_set():
                 return False
-            self.stop_event.wait(1.0)  # 1s poll
-        raise HumanVerificationRequired(
-            f"Verification timed out after {VERIFICATION_TIMEOUT_SECONDS // 60} minutes "
-            f"waiting for manual verification on {location}."
-        )
+            if deadline is not None and time.monotonic() >= deadline:
+                raise HumanVerificationRequired(
+                    f"Verification timed out after {int(VERIFICATION_TIMEOUT_SECONDS) // 60} minutes "
+                    f"waiting for manual verification on {location}."
+                )
+            self.stop_event.wait(0.25)  # 0.25s poll
 
     def run(self) -> None:
         logger = get_file_logger("bpm_court_autoscan")
@@ -275,18 +284,23 @@ class ConnectBrowserWorker(QThread):
         self, location: str, is_complete: Callable[[], bool]
     ) -> bool:
         self.verification_required.emit(location)
-        deadline = time.monotonic() + VERIFICATION_TIMEOUT_SECONDS
-        while time.monotonic() < deadline:
+        deadline = (
+            None
+            if VERIFICATION_TIMEOUT_SECONDS is None
+            else time.monotonic() + VERIFICATION_TIMEOUT_SECONDS
+        )
+        while True:
             if is_complete():
                 self.verification_cleared.emit(location)
                 return True
             if self.stop_event.is_set():
                 return False
-            self.stop_event.wait(1.0)  # 1s poll
-        raise HumanVerificationRequired(
-            f"Verification timed out after {VERIFICATION_TIMEOUT_SECONDS // 60} minutes "
-            f"waiting for manual verification on {location}."
-        )
+            if deadline is not None and time.monotonic() >= deadline:
+                raise HumanVerificationRequired(
+                    f"Verification timed out after {int(VERIFICATION_TIMEOUT_SECONDS) // 60} minutes "
+                    f"waiting for manual verification on {location}."
+                )
+            self.stop_event.wait(0.25)  # 0.25s poll
 
     def _get_retrieval_phase(self) -> bool:
         """Return the current retrieval phase state."""
