@@ -316,7 +316,6 @@ class ConnectBrowserWorker(QThread):
                 retrieval_failed = True
             else:
                 self.months_loaded.emit(months)
-                self._connected = True
                 self._set_retrieval_phase(True)
                 try:
                     collect.retrieve_all_months_documents(
@@ -336,6 +335,11 @@ class ConnectBrowserWorker(QThread):
                             self.failed.emit(f"{type(exc).__name__}: {exc}")
                 finally:
                     self._set_retrieval_phase(False)
+                    # Browser stays open during both months fetch and document retrieval.
+                    # Only AFTER connect fetching finishes completely do we mark
+                    # connected and terminate ONLY the connect browser PID.
+                    self._connected = True
+                    self.adapter.terminate_browser()
             # Run the stop-event polling loop regardless of early return.
             while not self.stop_event.wait(0.25):
                 if page is not None and page.is_closed():
@@ -360,9 +364,6 @@ class ConnectBrowserWorker(QThread):
                     self.adapter.navigate_new_tab(url)
             except Exception as exc:
                 logger.debug("Navigation error: %s", exc)
-        # Adaptor cleanup after navigation queue is drained — always executes
-        # even after early returns, ensuring adapter.closed is always set.
-        adapter.close()
 
 
 def make_fetch_months_worker(config: dict[str, Any], parent: Any = None) -> CollectorWorker:
