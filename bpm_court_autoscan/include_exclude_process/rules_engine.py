@@ -38,6 +38,10 @@ import yaml
 from pathlib import Path
 from typing import Any
 
+from bpm_court_autoscan.include_exclude_process.pdf_audit import (
+    detect_court_mode,
+)
+
 # Default config location mirrors court_registry.py: project root /config/.
 _CONFIG_PATH = (
     Path(__file__).resolve().parent.parent.parent / "config" / "bpm_rules.yaml"
@@ -48,6 +52,225 @@ _DECISION_RANK = {"EXCLUDE": 3, "REVIEW": 2, "INCLUDE": 1, None: 0}
 
 # Default decision when no rule fires (Job Aid: ambiguous items go to REVIEW).
 _DEFAULT_DECISION = "REVIEW"
+
+# Mapping of detect_court_mode() output -> plain jurisdiction names used by
+# the YAML special-title rules (e.g. "ohio" gates the Ohio-only titles).
+_JURISDICTION_MAP = {
+    "ny": "new york",
+    "oh": "ohio",
+    "ky": "kentucky",
+    "new york": "new york",
+    "ohio": "ohio",
+    "kentucky": "kentucky",
+    "hawaii": "hawaii",
+    "indiana": "indiana",
+    "south carolina": "south carolina",
+    "georgia": "georgia",
+    "maine": "maine",
+}
+
+
+def _norm_jurisdiction(value: str | None) -> str:
+    """Normalize a jurisdiction label to the YAML jurisdiction key."""
+    if not value:
+        return ""
+    return _JURISDICTION_MAP.get(str(value).strip().lower(), str(value).strip().lower())
+
+
+def _detect_jurisdiction(ctx: dict[str, Any]) -> str:
+    """Resolve the document jurisdiction from ctx or page-1 text."""
+    explicit = _norm_jurisdiction(ctx.get("jurisdiction"))
+    if explicit:
+        return explicit
+    return _norm_jurisdiction(detect_court_mode(ctx.get("page1_text", "")))
+
+
+def _text_lower(ctx: dict[str, Any], key: str = "page1_text") -> str:
+    return str(ctx.get(key) or "").lower()
+
+
+def _has_any(text: str, patterns: list[str]) -> bool:
+    import re
+
+    return any(re.search(pat, text, flags=re.IGNORECASE) for pat in patterns)
+
+
+def _match_rule(ctx: dict[str, Any], rule: dict[str, Any]) -> bool:
+    """Evaluate one YAML rule's match_any / match_none / patterns against ctx."""
+    import re
+
+    text = _text_lower(ctx)
+
+    match_any = rule.get("match_any") or []
+    match_none = rule.get("match_none") or []
+    patterns = rule.get("patterns") or []
+
+    if match_any and not _has_any(text, match_any):
+        return False
+    if match_none and _has_any(text, match_none):
+        return False
+    if patterns and not _has_any(text, patterns):
+        return False
+    return True
+
+
+# -- detectors ----------------------------------------------------------------
+
+
+def _detect_jurisdiction_and_court(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Resolve jurisdiction + whether an allowed court appears on page 1.
+
+    Stores ``jurisdiction`` and ``allowed_court_present`` on ctx so downstream
+    detectors (special titles, J1) can reuse them. Never fires a rule itself.
+    """
+    text = _text_lower(ctx)
+    jurisdiction = _detect_jurisdiction(ctx)
+
+    allowed = ctx.get("allowed_courts")
+    if allowed is None:
+        allowed_rules = ctx.get("rules_config", {}).get("allowed_courts", [])
+        allowed = allowed_rules or []
+    allowed_present = any(
+        court.lower() in text for court in allowed if isinstance(court, str)
+    )
+
+    merged = dict(ctx)
+    merged["jurisdiction"] = jurisdiction
+    merged["allowed_court_present"] = allowed_present
+    # Re-run evaluate is not possible here; instead stash on ctx via a sentinel
+    # that the caller picks up. We return an empty hit list and rely on the
+    # engine's merged ctx only within this call — so we MUST register this
+    # detector FIRST and have later detectors read ctx that we cannot mutate.
+    # To keep it simple and correct, we mutate merged_ctx in place through a
+    # shared dict the engine passes by reference (ctx is the same object).
+    ctx["jurisdiction"] = jurisdiction
+    ctx["allowed_court_present"] = allowed_present
+    return []
+
+
+def _detect_j1_lower_court(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """§1 — exclude lower/trial courts unless an allowed court is present."""
+    text = _text_lower(ctx)
+    rule = next(
+        (r for r in ctx.get("rules_config", {}).get("rules", []) if r.get("id") == "J1_LOWER_COURT"),
+        None,
+    )
+    if not rule:
+        return []
+    if _match_rule(ctx, rule) and not ctx.get("allowed_court_present", False):
+        return [
+            {
+                "id": rule["id"],
+                "decision": rule.get("decision", "EXCLUDE"),
+                "reason": rule.get("reason", ""),
+            }
+        ]
+    return []
+
+
+def _detect_j2_allowed_titles(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """§2 — allowed brief / petition / motion titles, plus jurisdiction-gated
+    special titles. Returns INCLUDE hits (composition decides final verdict)."""
+    hits: list[dict[str, Any]] = []
+    rules_config = ctx.get("rules_config", {})
+    jurisdiction = ctx.get("jurisdiction", "")
+    text = _text_lower(ctx)
+
+    for rule in rules_config.get("rules", []):
+        if rule.get("section") != 2:
+            continue
+        rule_jurisdiction = rule.get("jurisdiction")
+        if rule_jurisdiction and rule_jurisdiction.lower() != jurisdiction:
+            continue
+        if _match_rule(ctx, rule):
+            hits.append(
+                {
+                    "id": rule["id"],
+                    "decision": rule.get("decision", "INCLUDE"),
+                    "reason": rule.get("reason", ""),
+                }
+            )
+    return hits
+
+
+def _detect_j3_disallowed(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """§3 — disallowed titles (specific first) and generic not-a-brief fallback.
+
+    Specific named titles fire first; then generic disallow words; then, when
+    nothing from §2 matched at all, the document is not an allowed type and
+    is excluded as generic.
+    """
+    hits: list[dict[str, Any]] = []
+    rules_config = ctx.get("rules_config", {}).get("rules", [])
+    if not rules_config:
+        # No rule config loaded → nothing to disallow; leave default decision.
+        return []
+    j3_rules = [r for r in rules_config if r.get("section") == 3]
+    specific = [r for r in j3_rules if r.get("patterns") or r.get("match_any")]
+    generic = next(
+        (r for r in j3_rules if r.get("id") == "J3_NOT_BRIEF_GENERIC"), None
+    )
+
+    for rule in specific:
+        if _match_rule(ctx, rule):
+            hits.append(
+                {
+                    "id": rule["id"],
+                    "decision": rule.get("decision", "EXCLUDE"),
+                    "reason": rule.get("reason", ""),
+                }
+            )
+            return hits  # specific match wins; do not fall through to generic
+
+    # Nothing specific matched. If a §2 allowed title fired, it's allowed.
+    allowed_fired = any(
+        rid.startswith("J2") for rid in ctx.get("_fired_rule_ids", [])
+    )
+    if allowed_fired:
+        return []
+
+    if generic and _match_rule(ctx, generic):
+        hits.append(
+            {
+                "id": generic["id"],
+                "decision": generic.get("decision", "EXCLUDE"),
+                "reason": generic.get("reason", ""),
+            }
+        )
+    elif not any(rid.startswith("J2") for rid in ctx.get("_fired_rule_ids", [])):
+        # Document type not in allowed list at all → generic exclude.
+        hits.append(
+            {
+                "id": "J3_NOT_BRIEF_GENERIC",
+                "decision": "EXCLUDE",
+                "reason": "document type not in allowed list (no §2 match)",
+            }
+        )
+    return hits
+
+
+# Wire detectors into the engine evaluate flow.
+_REGISTERED_DETECTORS: list[Any] = [
+    _detect_jurisdiction_and_court,
+    _detect_j1_lower_court,
+    _detect_j2_allowed_titles,
+    _detect_j3_disallowed,
+]
+
+
+def _run_detectors(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """Run every registered detector and collect hits, seeding rule IDs for
+    cross-detector decisions (§3 generic fallback needs to know if §2 fired)."""
+    hits: list[dict[str, Any]] = []
+    for detector in _REGISTERED_DETECTORS:
+        try:
+            detector_hits = detector(ctx) or []
+        except Exception:  # noqa: BLE001 — one bad detector never kills a run
+            detector_hits = []
+        for hit in detector_hits:
+            hits.append(hit)
+            ctx.setdefault("_fired_rule_ids", []).append(str(hit.get("id", "")))
+    return hits
 
 
 def load_rules(config_path: str | Path | None = None) -> dict[str, Any]:
@@ -70,16 +293,29 @@ def _decision_rank(decision: str | None) -> int:
 
 
 def _strict_decision(current: str | None, candidate: str) -> str:
-    """Return the stricter of two decisions."""
-    if _decision_rank(candidate) > _decision_rank(current or _DEFAULT_DECISION):
+    """Return the stricter of two decisions.
+
+    The first rule to fire sets the baseline (even INCLUDE); after that,
+    EXCLUDE beats REVIEW beats INCLUDE.
+    """
+    if current is None:
         return candidate
-    return current or _DEFAULT_DECISION
+    return candidate if _decision_rank(candidate) > _decision_rank(current) else current
 
 
 class RuleEngine:
     """Evaluate Job Aid rules against one PDF's context."""
 
-    def __init__(self, rules: dict[str, Any], *, ctx: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        rules: dict[str, Any] | None = None,
+        *,
+        ctx: dict[str, Any] | None = None,
+    ) -> None:
+        if rules is None:
+            # Auto-load the job-aid rule config so callers can construct
+            # RuleEngine() with no arguments (matching the skeleton tests).
+            rules = load_rules()
         self.rules = rules or {}
         self.ctx = dict(ctx or {})
 
@@ -93,6 +329,8 @@ class RuleEngine:
         """Run every registered detector against *ctx* and compose one record."""
         merged_ctx = dict(self.ctx)
         merged_ctx.update(ctx or {})
+        # Give detectors read access to the loaded rule config.
+        merged_ctx.setdefault("rules_config", self.rules)
 
         decision: str | None = None
         fired: list[str] = []
@@ -101,27 +339,19 @@ class RuleEngine:
         redactions: list[dict[str, Any]] = []
         rename_suffix: str | None = None
 
-        # No detectors registered yet (skeleton). Tasks 2–8 add them here.
-        _detectors: list[Any] = []
-
-        for detector in _detectors:
-            try:
-                hits = detector(merged_ctx) or []
-            except Exception:  # noqa: BLE001 — one bad detector never kills a run
-                hits = []
-            for hit in hits:
-                hit_id = str(hit.get("id", ""))
-                hit_decision = str(hit.get("decision", _DEFAULT_DECISION))
-                decision = _strict_decision(decision, hit_decision)
-                fired.append(hit_id)
-                if hit.get("sticky_note"):
-                    sticky_notes.append(str(hit["sticky_note"]))
-                if hit.get("page_deletions"):
-                    page_deletions.extend(int(p) for p in hit["page_deletions"])
-                if hit.get("redactions"):
-                    redactions.extend(hit["redactions"])
-                if hit.get("rename_suffix") and rename_suffix is None:
-                    rename_suffix = str(hit["rename_suffix"])
+        for hit in _run_detectors(merged_ctx):
+            hit_id = str(hit.get("id", ""))
+            hit_decision = str(hit.get("decision", _DEFAULT_DECISION))
+            decision = _strict_decision(decision, hit_decision)
+            fired.append(hit_id)
+            if hit.get("sticky_note"):
+                sticky_notes.append(str(hit["sticky_note"]))
+            if hit.get("page_deletions"):
+                page_deletions.extend(int(p) for p in hit["page_deletions"])
+            if hit.get("redactions"):
+                redactions.extend(hit["redactions"])
+            if hit.get("rename_suffix") and rename_suffix is None:
+                rename_suffix = str(hit["rename_suffix"])
 
         if decision is None:
             decision = self.rules.get("default_decision", _DEFAULT_DECISION)
