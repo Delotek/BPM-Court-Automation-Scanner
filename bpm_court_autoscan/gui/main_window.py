@@ -1,4 +1,4 @@
-"""Main application window: header bar, court bar, and 4 collection tabs."""
+"""Main application window: header bar, court bar, and collection tabs."""
 
 from __future__ import annotations
 
@@ -47,10 +47,8 @@ from PySide6.QtWidgets import (
 
 from bpm_court_autoscan import APP_TITLE, __version__, default_config_path, app_root
 from bpm_court_autoscan.browser_session import open_in_msedge_immediately
-from bpm_court_autoscan.gui.accuracy_tab import AccuracyTab
+from bpm_court_autoscan.gui.auto_process_tab import AutoProcessTab
 from bpm_court_autoscan.gui.collect_tab import CollectTab
-from bpm_court_autoscan.gui.hub_tab import HubTab
-from bpm_court_autoscan.gui.later_check_tab import LaterCheckTab
 from bpm_court_autoscan.gui.responsive import compute_ui_scale, scale_margins, scale_px
 from bpm_court_autoscan.gui.settings_dialog import (
     AboutDialog,
@@ -537,9 +535,7 @@ class MainWindow(QMainWindow):
         self.tab_bar.setExpanding(False)
         self.tab_bar.setDrawBase(False)
         self.tab_bar.addTab("Manual Court Collection")
-        self.tab_bar.addTab("Collected Hub")
-        self.tab_bar.addTab("Later Check   +0")
-        self.tab_bar.addTab("Accuracy   • 0")
+        self.tab_bar.addTab("Auto-Process(Include/Exclude)")
         main_layout.addWidget(self.tab_bar)
 
         # 3. Assigned Court card: full-width, directly under the navigation tabs
@@ -693,7 +689,7 @@ class MainWindow(QMainWindow):
 
         main_layout.addWidget(self.update_banner)
 
-        # 4. Stacked tab pages (4 collection tabs)
+        # 4. Stacked tab pages
         self.tab_stack = QStackedWidget()
         self.collect_tab = CollectTab(
             self.config,
@@ -701,14 +697,13 @@ class MainWindow(QMainWindow):
             on_state_changed=self._refresh_secondary_tabs,
         )
         self.collect_tab.months_fetched.connect(self._on_months_fetched)
-        self.hub_tab = HubTab(self.config)
-        self.later_check_tab = LaterCheckTab(self.config)
-        self.accuracy_tab = AccuracyTab(self.config)
+        self.auto_process_tab = AutoProcessTab(
+            self.config,
+            on_status=self.set_status,
+        )
 
         self.tab_stack.addWidget(self.collect_tab)
-        self.tab_stack.addWidget(self.hub_tab)
-        self.tab_stack.addWidget(self.later_check_tab)
-        self.tab_stack.addWidget(self.accuracy_tab)
+        self.tab_stack.addWidget(self.auto_process_tab)
 
         self.tab_bar.currentChanged.connect(self._on_tab_changed)
         main_layout.addWidget(self.tab_stack, 1)
@@ -988,20 +983,9 @@ class MainWindow(QMainWindow):
     def _on_tab_changed(self, idx: int) -> None:
         self.tab_stack.setCurrentIndex(idx)
         self.court_bar.setVisible(idx == 0)
-        if idx == 1:
-            self.hub_tab.reload()
-        elif idx == 2:
-            self.later_check_tab.reload()
 
     def _refresh_secondary_tabs(self) -> None:
-        self.hub_tab.reload()
-        self.later_check_tab.reload()
-        self._update_tab_counters()
-
-    def _update_tab_counters(self) -> None:
-        later_count = self.later_check_tab.table.rowCount()
-        self.tab_bar.setTabText(2, f"Later Check   +{later_count}")
-        self.tab_bar.setTabText(3, "Accuracy   • 0")
+        pass
 
     def _on_menu_clear_clicked(self) -> None:
         self.collect_tab.clear_screen_and_optionally_state()
@@ -1134,9 +1118,7 @@ class MainWindow(QMainWindow):
             save_settings(self.user_settings, self.settings_path)
             self._apply_user_settings_to_config()
             self.collect_tab.update_config(self.config)
-            self.hub_tab.update_config(self.config)
-            self.later_check_tab.update_config(self.config)
-            self.accuracy_tab.update_config(self.config)
+            self.auto_process_tab.update_config(self.config)
             self.set_status("Settings saved.")
 
     def closeEvent(self, event: QCloseEvent) -> None:
