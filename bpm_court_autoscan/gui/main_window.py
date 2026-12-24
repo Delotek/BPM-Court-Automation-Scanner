@@ -59,7 +59,6 @@ from bpm_court_autoscan.gui.settings_dialog import (
 from bpm_court_autoscan.gui.ny_workflow_guide import NYWorkflowGuideDialog
 from bpm_court_autoscan.gui.theme import build_stylesheet, mono_font
 from bpm_court_autoscan.gui.worker import ConnectBrowserWorker, UpdateCheckWorker
-from bpm_court_autoscan.gui.collect_tab import CollectTab
 from bpm_court_autoscan.settings import default_settings_path, load_settings, save_settings
 from bpm_court_autoscan.store import load_config, resolve_log_dir
 
@@ -734,7 +733,6 @@ class MainWindow(QMainWindow):
 
     def _bind_shortcuts(self) -> None:
         QShortcut(QKeySequence("Ctrl+R"), self, activated=self.collect_tab.start_scan)
-        QShortcut(QKeySequence("Ctrl+D"), self, activated=self.collect_tab.download_all_hits)
         QShortcut(QKeySequence("Esc"), self, activated=self.collect_tab.stop_active_worker)
         QShortcut(QKeySequence("Ctrl+L"), self, activated=self.collect_tab.scan_log.setFocus)
 

@@ -59,15 +59,12 @@ from bpm_court_autoscan.gui.theme import (
 from bpm_court_autoscan.gui.worker import (
     CollectorWorker,
     MonthBrowserWorker,
-    make_download_worker,
-)
-from bpm_court_autoscan.store import setup_file_logging, get_file_logger
-from bpm_court_autoscan.gui.worker import (
     make_fetch_months_worker,
     make_load_documents_worker,
     make_month_browser_worker,
     make_scan_worker,
 )
+from bpm_court_autoscan.store import setup_file_logging, get_file_logger
 from bpm_court_autoscan.human_verification import MANUAL_VERIFICATION_REQUIRED_MESSAGE
 from bpm_court_autoscan.motion_list import KIND_DECISION, KIND_MOTION_LIST, HandDown, MonthOption
 from bpm_court_autoscan.reset import factory_reset
@@ -563,10 +560,18 @@ class CollectTab(QWidget):
         self._last_verification_stop_detail: str = ""
         self._last_status_message: str = ""
         self._verification_label: str = "Waiting for verification"
+        self._active_scan_docs: set[str] = set()
+        self._last_scan_docs: set[str] = set()
 
         self._elapsed_timer = QTimer(self)
         self._elapsed_timer.setInterval(1000)
         self._elapsed_timer.timeout.connect(self._tick_elapsed_time)
+
+        self._spinner_frames = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
+        self._spinner_index = 0
+        self._spinner_timer = QTimer(self)
+        self._spinner_timer.setInterval(120)
+        self._spinner_timer.timeout.connect(self._tick_spinner)
 
         self._build_ui()
         self._load_cached_months_from_local_storage()
@@ -687,7 +692,7 @@ class CollectTab(QWidget):
         summary_layout = QHBoxLayout(summary_strip)
         summary_layout.setContentsMargins(10, 6, 10, 6)
         self.doc_summary_label = QLabel(
-            "📄  0 documents • 0 motion lists • 0 decisions • 0 dockets to check"
+            "📄  0 documents • 0 motion lists • 0 decision lists • 0 dockets to check"
         )
         self.doc_summary_label.setObjectName("SecondaryLabel")
         self.doc_summary_label.setWordWrap(True)
@@ -701,7 +706,7 @@ class CollectTab(QWidget):
             QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding
         )
         self.doc_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.doc_table.setSelectionMode(QTableWidget.SelectionMode.ExtendedSelection)
+        self.doc_table.setSelectionMode(QTableWidget.SelectionMode.MultiSelection)
         self.doc_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.doc_table.setAlternatingRowColors(True)
         self.doc_table.setWordWrap(False)
@@ -946,20 +951,9 @@ class CollectTab(QWidget):
         layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(10)
 
-        # 1. Filter + counter row
+        # 1. Search bar row
         top_row = QHBoxLayout()
         top_row.setSpacing(8)
-        self.date_filter_combo = QComboBox()
-        self.date_filter_combo.setSizeAdjustPolicy(
-            QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon
-        )
-        self.date_filter_combo.setMinimumContentsLength(8)
-        self.date_filter_combo.setMinimumWidth(90)
-        self.date_filter_combo.setMaxVisibleItems(10)
-        self.date_filter_combo.setStyleSheet("QComboBox { combobox-popup: 0; }")
-        self.date_filter_combo.addItem("Whole month")
-        self.date_filter_combo.currentIndexChanged.connect(self._refresh_hit_table)
-        top_row.addWidget(self.date_filter_combo)
 
         self.search_edit = QLineEdit()
         self.search_edit.setMinimumWidth(110)
@@ -967,43 +961,12 @@ class CollectTab(QWidget):
         self.search_edit.textChanged.connect(self._refresh_hit_table)
         top_row.addWidget(self.search_edit, 1)
 
-        self.hide_done_check = QCheckBox("Hide downloaded")
-        self.hide_done_check.toggled.connect(self._refresh_hit_table)
-        top_row.addWidget(self.hide_done_check)
-
-        self.hit_counter_label = QLabel("0 cases • 0 PDFs")
-        self.hit_counter_label.setObjectName("SecondaryLabel")
-        self.hit_counter_label.setTextInteractionFlags(
-            Qt.TextInteractionFlag.NoTextInteraction
-        )
-        self.hit_counter_label.setWordWrap(True)
-        self.hit_counter_label.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
-        )
-        top_row.addWidget(self.hit_counter_label)
         layout.addLayout(top_row)
         self.top_row = top_row
 
         # 2. Action toolbar row (placed ABOVE the Matched Cases table)
         action_row = QHBoxLayout()
         action_row.setSpacing(4)
-        self.download_all_btn = QPushButton("All (0)")
-        self.download_all_btn.setToolTip("Download All PDFs")
-        self.download_all_btn.setObjectName("PrimaryButton")
-        self.download_all_btn.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
-        )
-        self.download_all_btn.clicked.connect(self.download_all_hits)
-        action_row.addWidget(self.download_all_btn)
-
-        self.download_selected_btn = QPushButton("Selected")
-        self.download_selected_btn.setToolTip("Download Selected PDFs")
-        self.download_selected_btn.setObjectName("OutlineGreenButton")
-        self.download_selected_btn.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
-        )
-        self.download_selected_btn.clicked.connect(self.download_selected_hits)
-        action_row.addWidget(self.download_selected_btn)
 
         self.open_pdfs_btn = QPushButton("Open PDFs")
         self.open_pdfs_btn.setToolTip("Open PDFs Folder")
@@ -1012,15 +975,6 @@ class CollectTab(QWidget):
         )
         self.open_pdfs_btn.clicked.connect(self.open_output_folder)
         action_row.addWidget(self.open_pdfs_btn)
-
-        self.scan_downloads_btn = QPushButton("Scan DLs")
-        self.scan_downloads_btn.setToolTip("Scan the Downloads folder for new briefs")
-        self.scan_downloads_btn.setAccessibleName("Scan Downloads")
-        self.scan_downloads_btn.setSizePolicy(
-            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
-        )
-        self.scan_downloads_btn.clicked.connect(self.scan_downloads_folder)
-        action_row.addWidget(self.scan_downloads_btn)
 
         self.mark_btn = QPushButton("Mark / Unmark")
         self.mark_btn.setToolTip("Mark / Unmark selected as done")
@@ -1039,10 +993,7 @@ class CollectTab(QWidget):
         action_row.addWidget(self.copy_case_btn)
 
         for button in (
-            self.download_all_btn,
-            self.download_selected_btn,
             self.open_pdfs_btn,
-            self.scan_downloads_btn,
             self.mark_btn,
             self.copy_case_btn,
         ):
@@ -1105,6 +1056,11 @@ class CollectTab(QWidget):
     def _tick_elapsed_time(self) -> None:
         self._refresh_scan_progress_panel()
 
+    def _tick_spinner(self) -> None:
+        self._spinner_index = (self._spinner_index + 1) % len(self._spinner_frames)
+        self._update_active_doc_status_cells()
+        self._refresh_scan_progress_panel()
+
     def _start_run_tracking(self, mode: str) -> None:
         self._active_mode = mode
         self._run_started_at = time.monotonic()
@@ -1116,6 +1072,8 @@ class CollectTab(QWidget):
         self._last_verification_stop_detail = ""
         if not self._elapsed_timer.isActive():
             self._elapsed_timer.start()
+        if not self._spinner_timer.isActive():
+            self._spinner_timer.start()
         self._refresh_scan_progress_panel()
 
     def _final_mode_for_summary(self, summary: Any) -> str:
@@ -1138,7 +1096,11 @@ class CollectTab(QWidget):
             self._run_started_at = None
         if self._elapsed_timer.isActive():
             self._elapsed_timer.stop()
+        if self._spinner_timer.isActive():
+            self._spinner_timer.stop()
+        self._spinner_index = 0
         self._active_mode = final_mode
+        self._active_scan_docs.clear()
         self._refresh_scan_progress_panel()
 
     def _extracted_docket_count(self) -> int:
@@ -1155,41 +1117,104 @@ class CollectTab(QWidget):
             return max(len(seen), len(results))
         return len(results)
 
+    def _selected_doc_filenames(self) -> list[str]:
+        selected_rows = sorted(
+            {idx.row() for idx in self.doc_table.selectionModel().selectedRows()}
+        )
+        filenames: list[str] = []
+        for row in selected_rows:
+            item = self.doc_table.item(row, 2)
+            if item:
+                name = item.text().strip()
+                if name:
+                    filenames.append(name)
+        return filenames
+
+    def _selected_doc_dockets(self) -> list[str] | None:
+        """Return dockets in exact document order for the selected document(s).
+
+        Returns None when no document row is selected and no manual list is loaded.
+        """
+        selected_docs = self._selected_doc_filenames()
+        if not selected_docs:
+            return list(self._manual_dockets) if self._manual_dockets else None
+        docs_map = self._state.get("documents", {})
+        ordered_dockets: list[str] = []
+        seen: set[str] = set()
+        for fname in selected_docs:
+            doc_info = docs_map.get(fname, {})
+            for d in doc_info.get("dockets", []) or []:
+                ds = str(d).strip()
+                if ds and ds not in seen:
+                    seen.add(ds)
+                    ordered_dockets.append(ds)
+        return ordered_dockets
+
     def _refresh_scan_progress_panel(self) -> None:
-        selected_dockets = self._selected_hit_dockets(include_checked=True)
+        selected_docs = self._selected_doc_filenames()
+        docs_map = self._state.get("documents", {})
         results = self._state.get("results", {})
+        is_running = self._active_mode in {"scanning", "downloading", "verification"}
 
-        # Determine total extracted docket count (used in checklist & summary)
-        extracted_total = self._extracted_docket_count()
+        # Use the active scan's documents while running so clicking another row
+        # mid-scan does not mix live counts with a different document.
+        scope_docs = (
+            sorted(self._active_scan_docs)
+            if is_running and self._active_scan_docs
+            else selected_docs
+        )
 
-        # Scope all metrics to selected dockets only.
-        # When nothing is selected, fall back to the global scan progress
-        # (self._cases_total / self._cases_done) so an active scan still
-        # shows progress instead of 0/0.
-        if len(selected_dockets) == 0:
-            selected_results = dict(results)
-            if self._cases_total > 0:
-                total_cases = self._cases_total
-                checked_cases = self._cases_done
-                remaining_cases = max(0, total_cases - checked_cases)
-                briefs_found = sum(
-                    1 for info in results.values() if info.get("status") == HIT
-                )
-                unmatched_count = sum(
-                    1
-                    for info in results.values()
-                    if info.get("status") in {"NO_BRIEF", "NOT_FOUND", "ERROR"}
-                )
+        # Collect dockets belonging to the scoped document(s)
+        doc_dockets: set[str] = set()
+        for fname in scope_docs:
+            doc_info = docs_map.get(fname, {})
+            for d in doc_info.get("dockets", []) or []:
+                ds = str(d).strip()
+                if ds:
+                    doc_dockets.add(ds)
+
+        # Always keep the header title compact so it never pushes the status row
+        self.scan_progress_title.setText("Scan Progress")
+
+        if len(scope_docs) == 1:
+            fname = scope_docs[0]
+            info = docs_map.get(fname, {})
+            date_str = str(info.get("date", "") or "").strip().title()
+            kind_label = (
+                "Decision list"
+                if info.get("kind") == KIND_DECISION
+                else "Motion list"
+            )
+            doc_label = f"{date_str} {kind_label}" if date_str else f"{kind_label} loaded"
+        elif len(scope_docs) > 1:
+            kinds = {docs_map.get(fname, {}).get("kind") for fname in scope_docs}
+            if kinds == {KIND_DECISION}:
+                doc_label = "Decision list loaded"
+            elif kinds == {KIND_MOTION_LIST}:
+                doc_label = "Motion list loaded"
             else:
-                total_cases = 0
-                checked_cases = 0
-                remaining_cases = 0
-                briefs_found = 0
-                unmatched_count = 0
+                doc_label = f"{len(scope_docs)} documents loaded"
+        elif self._manual_dockets:
+            doc_label = "Manual list loaded"
         else:
-            selected_results = {d: r for d, r in results.items() if d in selected_dockets}
-            total_cases = max(len(selected_results), len(selected_dockets))
-            checked_cases = len(selected_dockets)
+            doc_label = "Docket list loaded"
+
+        viewing_historical_partial = False
+
+        if is_running and self._cases_total > 0:
+            # Active scan/download in progress
+            extracted_total = (
+                len(doc_dockets)
+                if doc_dockets
+                else (len(self._manual_dockets) if self._manual_dockets else self._cases_total)
+            )
+            selected_results = (
+                {d: r for d, r in results.items() if d in doc_dockets}
+                if doc_dockets
+                else dict(results)
+            )
+            total_cases = self._cases_total
+            checked_cases = self._cases_done
             remaining_cases = max(0, total_cases - checked_cases)
             briefs_found = sum(
                 1 for info in selected_results.values() if info.get("status") == HIT
@@ -1199,21 +1224,85 @@ class CollectTab(QWidget):
                 for info in selected_results.values()
                 if info.get("status") in {"NO_BRIEF", "NOT_FOUND", "ERROR"}
             )
+            mode = self._active_mode
+        elif not selected_docs:
+            # Nothing selected and idle: keep the real overall status badge
+            # accurate (e.g., Completed / Stopped / Error / Idle) without
+            # displaying a specific document's counts unless a manual list is loaded.
+            if self._manual_dockets:
+                extracted_total = len(self._manual_dockets)
+                selected_results = {
+                    d: r for d, r in results.items() if d in set(self._manual_dockets)
+                }
+                total_cases = extracted_total
+                checked_cases = len(selected_results)
+                remaining_cases = max(0, total_cases - checked_cases)
+                briefs_found = sum(
+                    1 for info in selected_results.values() if info.get("status") == HIT
+                )
+                unmatched_count = sum(
+                    1
+                    for info in selected_results.values()
+                    if info.get("status") in {"NO_BRIEF", "NOT_FOUND", "ERROR"}
+                )
+            else:
+                extracted_total = 0
+                selected_results = {}
+                total_cases = 0
+                checked_cases = 0
+                remaining_cases = 0
+                briefs_found = 0
+                unmatched_count = 0
+            mode = self._active_mode
+        elif selected_docs and not doc_dockets:
+            # Selected document has not been scanned yet -> Idle
+            extracted_total = 0
+            selected_results = {}
+            total_cases = 0
+            checked_cases = 0
+            remaining_cases = 0
+            briefs_found = 0
+            unmatched_count = 0
+            mode = "idle"
+        else:
+            # Selected document has saved results
+            extracted_total = len(doc_dockets)
+            selected_results = {d: r for d, r in results.items() if d in doc_dockets}
+            total_cases = max(len(doc_dockets), len(selected_results))
+            checked_cases = len(selected_results)
+            remaining_cases = max(0, total_cases - checked_cases)
+            briefs_found = sum(
+                1 for info in selected_results.values() if info.get("status") == HIT
+            )
+            unmatched_count = sum(
+                1
+                for info in selected_results.values()
+                if info.get("status") in {"NO_BRIEF", "NOT_FOUND", "ERROR"}
+            )
+            if total_cases > 0 and remaining_cases == 0:
+                mode = "done"
+            elif checked_cases > 0:
+                mode = "stopped"
+                viewing_historical_partial = (
+                    set(selected_docs) != self._last_scan_docs
+                    or self._active_mode != "stopped"
+                )
+            else:
+                mode = "idle"
 
-        remaining_cases = max(0, total_cases - checked_cases)
         pct = int(round((checked_cases / total_cases) * 100)) if total_cases > 0 else 0
-        elapsed_sec = self._current_elapsed_seconds()
+        elapsed_sec = self._current_elapsed_seconds() if mode != "idle" else 0.0
+        frame = self._spinner_frames[self._spinner_index]
 
         # Header status badge
-        mode = self._active_mode
         if mode == "scanning":
             dot_color = "#10b981"
             status_color_hex = "#34d399"
-            status_text = f"Scanning ({pct}%)"
+            status_text = f"{frame} Scanning ({pct}%)"
         elif mode == "downloading":
             dot_color = "#10b981"
             status_color_hex = "#34d399"
-            status_text = f"Downloading ({pct}%)"
+            status_text = f"{frame} Downloading ({pct}%)"
         elif mode == "done":
             dot_color = "#10b981"
             status_color_hex = "#34d399"
@@ -1221,11 +1310,11 @@ class CollectTab(QWidget):
         elif mode == "verification":
             dot_color = "#f59e0b"
             status_color_hex = "#fbbf24"
-            status_text = f"{self._verification_label} ({pct}%)"
+            status_text = f"{frame} {self._verification_label} ({pct}%)"
         elif mode == "stopped":
             dot_color = "#f59e0b"
             status_color_hex = "#fbbf24"
-            status_text = f"Stopped ({pct}%)"
+            status_text = f"Stopped ({pct}%)" if total_cases > 0 else "Stopped"
         elif mode == "error":
             dot_color = "#ef4444"
             status_color_hex = "#f87171"
@@ -1251,7 +1340,6 @@ class CollectTab(QWidget):
         if mode in {"scanning", "downloading"} and checked_cases > 0 and remaining_cases > 0 and elapsed_sec > 0:
             avg_per_case = elapsed_sec / checked_cases
             eta_suffix = f" (Est. {_format_duration(avg_per_case * remaining_cases)} remaining)"
-        # Scope caption to selected dockets only
         self.detail_progress_caption.setText(
             f"{checked_cases} of {total_cases} cases done • {pct}%{eta_suffix}"
         )
@@ -1273,15 +1361,20 @@ class CollectTab(QWidget):
             else:
                 activity_body = f"Downloading PDFs ({saved_now} saved)..."
         elif mode == "done":
-            activity_body = (
-                f"Done. {checked_cases} case(s) checked, {briefs_found} matched."
-            )
+            if total_cases > 0:
+                activity_body = (
+                    f"Done. {checked_cases} case(s) checked, {briefs_found} matched."
+                )
+            else:
+                activity_body = "Last scan completed. Select a document to view its details."
         elif mode == "verification":
             activity_body = (
                 f"{self._verification_label} — complete it in the open Google Chrome window."
             )
         elif mode == "stopped":
-            if self._last_stop_reason == "verification":
+            if viewing_historical_partial:
+                activity_body = f"Stopped at {checked_cases}/{total_cases} — {remaining_cases} case(s) left."
+            elif self._last_stop_reason == "verification":
                 activity_body = self._last_verification_stop_detail or (
                     f"Stopped while {self._verification_label.lower()}. Progress saved."
                 )
@@ -1308,9 +1401,9 @@ class CollectTab(QWidget):
         )
 
         # 4-step pipeline checklist
-        has_lists = extracted_total > 0 or bool(self._state.get("documents"))
+        has_lists = extracted_total > 0
         step1_state = "done" if has_lists else "pending"
-        step1_text = f"Docket list loaded ({extracted_total} cases)"
+        step1_text = f"{doc_label} ({extracted_total} cases)"
 
         if mode == "scanning":
             step2_state = "active"
@@ -1358,7 +1451,7 @@ class CollectTab(QWidget):
                     "color: #34d399; font-size: 11px; background: transparent;"
                 )
             elif state == "active":
-                lbl.setText(f"▶  {text}")
+                lbl.setText(f"{frame}  {text}")
                 lbl.setStyleSheet(
                     "color: #e2e8f0; font-weight: 600; font-size: 11px; background: transparent;"
                 )
@@ -1458,8 +1551,6 @@ class CollectTab(QWidget):
         self.open_month_btn.setEnabled(bool(self._months) and not busy)
         self.start_scan_btn.setEnabled(not busy and self._can_start_scan())
         self.load_docket_list_btn.setEnabled(not busy)
-        self.download_all_btn.setEnabled(not busy)
-        self.download_selected_btn.setEnabled(not busy)
         self.stop_btn.setEnabled(busy)
 
     def update_config(self, new_config: dict[str, Any]) -> None:
@@ -1486,14 +1577,77 @@ class CollectTab(QWidget):
 
     def _refresh_all_views(self) -> None:
         self._refresh_doc_table()
-        self._refresh_date_filter()
         self._refresh_hit_table()
         self._refresh_summaries()
         self._refresh_scan_progress_panel()
         if not self.is_busy():
             self.start_scan_btn.setEnabled(self._can_start_scan())
 
+    def _compute_doc_status(self, item: dict[str, Any]) -> str:
+        """Compute an accurate, concise progress status string for a document row."""
+        fname = str(item.get("filename", "")).strip()
+        raw_status = str(item.get("status", "Not scanned") or "Not scanned")
+        dockets = [str(d).strip() for d in (item.get("dockets") or []) if str(d).strip()]
+        results = self._state.get("results", {})
+
+        is_running = self._active_mode in {"scanning", "downloading", "verification"}
+        if is_running and fname and fname in self._active_scan_docs:
+            frame = self._spinner_frames[self._spinner_index]
+            if self._cases_total > 0:
+                pct = int(round((self._cases_done / self._cases_total) * 100))
+                if self._active_mode == "downloading":
+                    return f"{frame} Downloading {self._cases_done}/{self._cases_total} ({pct}%)"
+                if self._active_mode == "verification":
+                    return f"{frame} Waiting {self._cases_done}/{self._cases_total} ({pct}%)"
+                return f"{frame} Scanning {self._cases_done}/{self._cases_total} ({pct}%)"
+            return f"{frame} Scanning…"
+
+        if raw_status == "Error":
+            return "Error"
+
+        if not dockets:
+            return raw_status
+
+        total = len(dockets)
+        checked = sum(1 for d in dockets if d in results)
+        hits = sum(1 for d in dockets if results.get(d, {}).get("status") == HIT)
+
+        if checked == 0:
+            return raw_status
+        if checked < total:
+            pct = int(round((checked / total) * 100))
+            return f"Stopped {checked}/{total} ({pct}%)"
+        return f"Done {checked}/{total} • {hits} match{'es' if hits != 1 else ''}"
+
+    def _update_active_doc_status_cells(self) -> None:
+        if not self._active_scan_docs:
+            return
+        docs_map = self._state.get("documents", {})
+        for row in range(self.doc_table.rowCount()):
+            fname_item = self.doc_table.item(row, 2)
+            if not fname_item:
+                continue
+            fname = fname_item.text().strip()
+            if fname not in self._active_scan_docs:
+                continue
+            item = dict(docs_map.get(fname, {}))
+            item.setdefault("filename", fname)
+            status_str = self._compute_doc_status(item)
+            st_item = self.doc_table.item(row, 3)
+            if st_item is None:
+                st_item = QTableWidgetItem(status_str)
+                self.doc_table.setItem(row, 3, st_item)
+            else:
+                st_item.setText(status_str)
+            if "Waiting" in status_str:
+                st_item.setForeground(QColor(status_color("NO_BRIEF")))
+            elif any(status_str.startswith(f"{f} ") for f in self._spinner_frames):
+                st_item.setForeground(QColor("#34d399"))
+
     def _refresh_doc_table(self) -> None:
+        # Preserve selected filenames before rebuilding the table
+        selected_filenames = set(self._selected_doc_filenames())
+
         docs_map = self._state.get("documents", {})
         items: list[dict[str, Any]] = []
         if self._documents:
@@ -1506,13 +1660,17 @@ class CollectTab(QWidget):
                         "kind": doc.kind,
                         "filename": doc.filename,
                         "status": st.get("status", doc.status),
+                        "dockets": st.get("dockets", doc.dockets),
                     }
                 )
         else:
             items = list(docs_map.values())
             items.sort(key=lambda d: (d.get("date_iso", ""), d.get("filename", "")), reverse=True)
 
+        self.doc_table.blockSignals(True)
         self.doc_table.setRowCount(0)
+        rows_to_reselect: list[int] = []
+
         for row_idx, item in enumerate(items):
             self.doc_table.insertRow(row_idx)
             self.doc_table.setItem(row_idx, 0, QTableWidgetItem(str(item.get("date", ""))))
@@ -1533,85 +1691,59 @@ class CollectTab(QWidget):
                 )
             self.doc_table.setCellWidget(row_idx, 1, tag)
 
-            fname_item = QTableWidgetItem(str(item.get("filename", "")))
+            fname = str(item.get("filename", ""))
+            fname_item = QTableWidgetItem(fname)
             fname_item.setFont(mono_font(9))
-            fname_item.setToolTip(f"Double-click to open {fname_item.text()}")
+            fname_item.setToolTip(f"Double-click to open {fname}")
             self.doc_table.setItem(row_idx, 2, fname_item)
 
-            status_str = str(item.get("status", "Not scanned"))
+            if fname in selected_filenames:
+                rows_to_reselect.append(row_idx)
+
+            status_str = self._compute_doc_status(item)
             st_item = QTableWidgetItem(status_str)
             if status_str == "Error":
                 st_item.setForeground(QColor(status_color("ERROR")))
-            elif status_str.startswith("Scanned"):
+            elif any(status_str.startswith(f"{f} ") for f in self._spinner_frames):
+                st_item.setForeground(QColor("#34d399"))
+            elif status_str.startswith("Done"):
                 st_item.setForeground(QColor(status_color("HIT")))
-            elif status_str == "Partially scanned":
+            elif status_str.startswith("Stopped"):
                 st_item.setForeground(QColor(status_color("NO_BRIEF")))
             self.doc_table.setItem(row_idx, 3, st_item)
 
-    def _refresh_date_filter(self) -> None:
-        current = self.date_filter_combo.currentText()
-        dates: list[str] = []
-        seen: set[str] = set()
-        for info in self._state.get("results", {}).values():
-            if info.get("status") != HIT:
-                continue
-            dt = str(info.get("source_date", "") or "").strip()
-            if dt and dt not in seen:
-                seen.add(dt)
-                dates.append(dt)
-        self.date_filter_combo.blockSignals(True)
-        self.date_filter_combo.clear()
-        self.date_filter_combo.addItem("Whole month")
-        for dt in dates:
-            self.date_filter_combo.addItem(dt)
-        idx = self.date_filter_combo.findText(current)
-        self.date_filter_combo.setCurrentIndex(idx if idx >= 0 else 0)
-        self.date_filter_combo.blockSignals(False)
+        # Restore selection by filename so it never unselects on refresh
+        if rows_to_reselect:
+            sel_model = self.doc_table.selectionModel()
+            for r in rows_to_reselect:
+                sel_model.select(
+                    self.doc_table.model().index(r, 0),
+                    QItemSelectionModel.SelectionFlag.Select
+                    | QItemSelectionModel.SelectionFlag.Rows,
+                )
+
+        self.doc_table.blockSignals(False)
 
     def _refresh_hit_table(self) -> None:
         results = self._state.get("results", {})
         done_map = self._state.get("done", {})
 
-        date_filter = self.date_filter_combo.currentText()
         search_q = self.search_edit.text().strip().lower()
-        hide_done = self.hide_done_check.isChecked()
 
-        # Include HIT and zero-PDF statuses (NO_BRIEF, NOT_FOUND, ERROR) in the Matched Cases table
+        # Scope Matched Cases to the selected document(s) in their exact original order (no sorting)
+        selected_dockets = self._selected_doc_dockets()
         display_statuses = {"HIT", "NO_BRIEF", "NOT_FOUND", "ERROR"}
-        display_items: list[tuple[str, dict[str, Any]]] = [
-            (docket, info)
-            for docket, info in results.items()
-            if info.get("status") in display_statuses
-        ]
-
-        # Counter: all displayed cases, but PDFs only from HIT
-        total_cases = len(display_items)
-        total_pdfs = sum(
-            int(info.get("brief_count", len(info.get("titles", []))))
-            for _, info in display_items
-            if info.get("status") == HIT
-        )
-        done_cases = sum(1 for d, _ in display_items if done_map.get(d, False))
-        done_pdfs = sum(
-            int(info.get("brief_count", len(info.get("titles", []))))
-            for d, info in display_items
-            if done_map.get(d, False) and info.get("status") == HIT
-        )
-        pending_pdfs = total_pdfs - done_pdfs
-
-        self.hit_counter_label.setText(
-            f"{total_cases} cases • {total_pdfs} PDFs • Done {done_cases}/{total_cases}"
-        )
-        self.download_all_btn.setText(f"All ({pending_pdfs})")
+        if selected_dockets is None:
+            display_items: list[tuple[str, dict[str, Any]]] = []
+        else:
+            display_items = [
+                (docket, results[docket])
+                for docket in selected_dockets
+                if docket in results and results[docket].get("status") in display_statuses
+            ]
 
         filtered: list[tuple[str, dict[str, Any]]] = []
         for docket, info in display_items:
-            is_done = bool(done_map.get(docket, False))
-            if hide_done and is_done:
-                continue
-            if date_filter and date_filter != "Whole month":
-                if str(info.get("source_date", "")) != date_filter:
-                    continue
             if search_q:
                 haystack = " ".join(
                     [
@@ -1683,7 +1815,7 @@ class CollectTab(QWidget):
         )
         self.doc_summary_label.setText(
             f"📄  {total_docs} documents • {ml_count} motion lists • "
-            f"{dec_count} decisions • {check_count} dockets to check"
+            f"{dec_count} decision • {check_count} dockets to check"
         )
 
     def _selected_hit_dockets(self, include_checked: bool = True) -> list[str]:
@@ -1853,7 +1985,7 @@ class CollectTab(QWidget):
         target_key = month_opt.month_key
         self._on_status(f"Loading documents for {month_opt.label}…")
         self.append_log(
-            f"Loading motion lists and decisions for {month_opt.label}…", "PROCESSING"
+            f"Loading motion and decision lists for {month_opt.label}…", "PROCESSING"
         )
         # Capture the target month key at fetch start to avoid wrong-month write
         # when a month switch occurs mid-fetch (race condition fix).
@@ -1994,7 +2126,7 @@ class CollectTab(QWidget):
         self.start_scan_btn.setEnabled(False)
 
         if not months:
-            msg = "No months with motion lists or decisions were found on the handdowns page."
+            msg = "No months with motion or decision lists were found on the handdowns page."
             self.append_log(msg, "WARNING")
             self._on_status(msg)
             return
@@ -2014,22 +2146,7 @@ class CollectTab(QWidget):
             return
         if month_key == self._current_month_key:
             self._state = state
-            # Save current row selection before refreshing, then restore it.
-            # The table rows are recreated from scratch, so we must preserve
-            # which rows were selected by the user.
-            selected_rows = sorted(
-                {idx.row() for idx in self.doc_table.selectionModel().selectedRows()}
-            )
             self._refresh_all_views()
-            # Restore the same rows if they still exist in the new table.
-            if selected_rows:
-                model = self.doc_table.selectionModel()
-                for row in selected_rows:
-                    if row < self.doc_table.rowCount():
-                        model.select(
-                            self.doc_table.model().index(row, 0),
-                            QItemSelectionModel.SelectionFlag.Select,
-                        )
 
     def clear_connection(self) -> None:
         self._months = []
@@ -2109,6 +2226,7 @@ class CollectTab(QWidget):
             self._on_status("Select a month before loading a docket list.")
             return
         self.start_scan_btn.setEnabled(self._can_start_scan())
+        self._refresh_hit_table()
         self._refresh_scan_progress_panel()
         self.append_log(
             f"[Testing] Loaded {len(loaded.dockets)} docket(s) from {Path(file_path).name} "
@@ -2214,6 +2332,11 @@ class CollectTab(QWidget):
         self.progress_docket_label.setText("Starting…")
         self.append_log("Scan started.", "PROCESSING")
 
+        self._active_scan_docs = (
+            {doc.filename for doc in selected_docs} if selected_docs else set()
+        )
+        self._last_scan_docs = set(self._active_scan_docs)
+
         worker = make_scan_worker(
             config=self.config,
             month_key=month_key,
@@ -2240,6 +2363,9 @@ class CollectTab(QWidget):
     def _on_selection_changed(self) -> None:
         if not self.is_busy():
             self.start_scan_btn.setEnabled(self._can_start_scan())
+        self._refresh_hit_table()
+        self._update_detail_strip()
+        self._refresh_scan_progress_panel()
 
     def _can_start_scan(self) -> bool:
         if not self.current_month_key():
@@ -2247,49 +2373,6 @@ class CollectTab(QWidget):
         if self._manual_dockets is not None:
             return bool(self._manual_dockets)
         return bool(self.doc_table.selectionModel().selectedRows())
-
-    def download_all_hits(self) -> None:
-        if self.is_busy():
-            self._on_status("Another browser action is already running.")
-            return
-        month_key = self.current_month_key()
-        if not month_key:
-            self._on_status("Select a month before downloading.")
-            return
-        self._current_month_key = month_key
-        self.append_log("Starting download for all pending Matched Cases.", "PROCESSING")
-        worker = make_download_worker(self.config, month_key, dockets=None, parent=self)
-        self._start_worker(worker, self._on_download_finished, mode="downloading")
-
-    def download_selected_hits(self) -> None:
-        if self.is_busy():
-            self._on_status("Another browser action is already running.")
-            return
-        dockets = self._selected_hit_dockets(include_checked=True)
-        if not dockets:
-            self._on_status("Select or check at least one Matched Cases row to download.")
-            return
-        month_key = self.current_month_key()
-        if not month_key:
-            self._on_status("Select a month before downloading.")
-            return
-        self._current_month_key = month_key
-        self.append_log("Starting download for selected Matched Cases.", "PROCESSING")
-        worker = make_download_worker(self.config, month_key, dockets=dockets, parent=self)
-        self._start_worker(worker, self._on_download_finished, mode="downloading")
-
-    def _on_download_finished(self, summary: Any) -> None:
-        self._state = summary.state
-        if self._cases_total > 0 and not summary.stopped:
-            self._cases_done = self._cases_total
-        final_mode = self._final_mode_for_summary(summary)
-        self._finish_run_tracking(final_mode)
-        self._refresh_all_views()
-        self.progress_docket_label.setText(
-            "Stopped" if summary.stopped else "Done"
-        )
-        if self._on_state_changed:
-            self._on_state_changed()
 
     def stop_active_worker(self) -> None:
         if self.is_busy() and self._worker is not None:
@@ -2378,6 +2461,7 @@ class CollectTab(QWidget):
         self.progress_count_label.setText(f"{done} of {max(total, 1)}")
         self.progress_docket_label.setText(docket or (f"{done} of {total}" if total else "Idle"))
         self._refresh_scan_progress_panel()
+        self._update_active_doc_status_cells()
 
     def _on_worker_state(self, state: dict[str, Any]) -> None:
         self._state = state
@@ -2389,38 +2473,6 @@ class CollectTab(QWidget):
         out_dir = resolve_output_dir(self.config)
         out_dir.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(out_dir)))
-
-    def scan_downloads_folder(self) -> None:
-        out_dir = resolve_output_dir(self.config)
-        if not out_dir.exists():
-            self._on_status("Output folder does not exist yet.")
-            return
-        existing_names = {
-            p.name
-            for p in out_dir.rglob("*")
-            if p.is_file() and p.suffix.lower() == ".pdf"
-        }
-        month_key = self.current_month_key()
-        if not month_key:
-            self._on_status("Select a month before scanning the downloads folder.")
-            return
-        paths = ensure_dirs(self.config)
-        updated = 0
-        for docket, info in self._state.get("results", {}).items():
-            if info.get("status") != HIT:
-                continue
-            recorded_files = info.get("downloaded_files", [])
-            if recorded_files and all(name in existing_names for name in recorded_files):
-                if not self._state.get("done", {}).get(docket):
-                    set_docket_done(self._state, docket, True)
-                    updated += 1
-        save_month_state(paths["state_dir"], month_key, self._state)
-        self._refresh_all_views()
-        msg = f"Checked downloads folder. Updated Done status for {updated} case(s)."
-        self.append_log(msg, "SUCCESS")
-        self._on_status(msg)
-        if self._on_state_changed:
-            self._on_state_changed()
 
     def toggle_selected_done(self) -> None:
         dockets = self._selected_hit_dockets(include_checked=True)
@@ -2527,6 +2579,11 @@ class CollectTab(QWidget):
         self._current_docket_text = ""
         self._active_mode = "idle"
         self._last_elapsed_seconds = 0.0
+        self._active_scan_docs.clear()
+        self._last_scan_docs.clear()
+        if self._spinner_timer.isActive():
+            self._spinner_timer.stop()
+        self._spinner_index = 0
         self.doc_table.setRowCount(0)
         self.hit_table.setRowCount(0)
         self.scan_log.clear()
