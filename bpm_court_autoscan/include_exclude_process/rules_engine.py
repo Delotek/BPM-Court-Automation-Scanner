@@ -358,21 +358,152 @@ def _detect_f1_date(ctx: dict[str, Any]) -> list[dict[str, Any]]:
         (r for r in rules_config if r.get("id") == "F1_UNVERIFIABLE_ME"), None
     )
 
+    missing_decision = (
+        missing_rule.get("decision", "REVIEW") if missing_rule else "REVIEW"
+    )
+    missing_reason = missing_rule.get("reason", "") if missing_rule else ""
+    unverifiable_decision = (
+        unverifiable_rule.get("decision", "EXCLUDE") if unverifiable_rule else "EXCLUDE"
+    )
+    unverifiable_reason = (
+        unverifiable_rule.get("reason", "") if unverifiable_rule else ""
+    )
+
+    if not rules_config:
+        # No rule config loaded → detectors stay silent (skeleton default).
+        return []
+
     if jurisdiction == "maine":
         return [
             {
-                "id": unverifiable_rule["id"],
-                "decision": unverifiable_rule.get("decision", "EXCLUDE"),
-                "reason": unverifiable_rule.get("reason", ""),
+                "id": unverifiable_rule["id"] if unverifiable_rule else "F1_UNVERIFIABLE_ME",
+                "decision": unverifiable_decision,
+                "reason": unverifiable_reason,
             }
         ]
     return [
         {
-            "id": missing_rule["id"],
-            "decision": missing_rule.get("decision", "REVIEW"),
-            "reason": missing_rule.get("reason", ""),
+            "id": missing_rule["id"] if missing_rule else "F1_MISSING_DATE",
+            "decision": missing_decision,
+            "reason": missing_reason,
         }
     ]
+
+
+# -------------------------------------------------------- §5 exceptions
+# Section-5 decisions are INCLUDE and intentionally override §4 EXCLUDE
+# decisions. They are applied at compose time in RuleEngine.evaluate().
+
+_EXCEPTION_RULE_IDS = {
+    "X5_DISTRICT_DISCREPANCY",
+    "X5_IN_NO_DOCKET",
+    "X5_SC_STAMP_MISMATCH",
+}
+
+
+def _detect_x5_exceptions(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """§5 — special jurisdiction / sticky-note exceptions.
+
+    - X5_IN_NO_DOCKET: Indiana Supreme Court, no docket → INCLUDE (override
+      §4 missing-docket EXCLUDE).
+    - X5_SC_STAMP_MISMATCH: South Carolina court-name mismatch with stamp →
+      INCLUDE (override §4 stamp-only-court EXCLUDE).
+    - X5_DISTRICT_DISCREPANCY: filename district differs from document text →
+      INCLUDE using filename's district.
+    """
+    rules_config = ctx.get("rules_config", {}).get("rules", [])
+    jurisdiction = str(ctx.get("jurisdiction", "")).lower()
+    text = _text_lower(ctx)
+    filename = str(ctx.get("filename", "")).lower()
+
+    hits: list[dict[str, Any]] = []
+
+    # X5_IN_NO_DOCKET — Indiana Supreme Court with no docket.
+    docket = ctx.get("docket")
+    if (
+        jurisdiction == "indiana"
+        and ("indiana supreme court" in text or "indiana" in jurisdiction)
+        and not (docket and str(docket).strip())
+    ):
+        rule = next(
+            (r for r in rules_config if r.get("id") == "X5_IN_NO_DOCKET"), None
+        )
+        hits.append(
+            {
+                "id": rule["id"] if rule else "X5_IN_NO_DOCKET",
+                "decision": rule.get("decision", "INCLUDE") if rule else "INCLUDE",
+                "reason": rule.get("reason", "") if rule else "",
+                "sticky_note": rule.get("sticky_note", "") if rule else "",
+            }
+        )
+
+    # X5_SC_STAMP_MISMATCH — South Carolina court-name mismatch with stamp:
+    # the stamp carries a court name that differs from the body's court text.
+    stamp_blocks = [
+        b
+        for b in (ctx.get("page1_text_blocks") or [])
+        if isinstance(b, dict)
+        and _is_stamp_rect(b.get("rect", []), float(ctx.get("page_width", 612.0)), float(ctx.get("page_height", 792.0)))
+    ]
+    stamp_text = " ".join(str(b.get("text", "")) for b in stamp_blocks).lower()
+    court = str(ctx.get("court") or "").strip().lower()
+    if (
+        jurisdiction == "south carolina"
+        and stamp_text
+        and ("court" in stamp_text)
+        and (not court or court not in stamp_text)
+    ):
+        rule = next(
+            (r for r in rules_config if r.get("id") == "X5_SC_STAMP_MISMATCH"), None
+        )
+        hits.append(
+            {
+                "id": rule["id"] if rule else "X5_SC_STAMP_MISMATCH",
+                "decision": rule.get("decision", "INCLUDE") if rule else "INCLUDE",
+                "reason": rule.get("reason", "") if rule else "",
+                "sticky_note": rule.get("sticky_note", "") if rule else "",
+            }
+        )
+
+    # X5_DISTRICT_DISCREPANCY — filename district differs from document text.
+    doc_district = _extract_document_district(text)
+    file_district = _extract_filename_district(filename)
+    if doc_district and file_district and doc_district != file_district:
+        rule = next(
+            (r for r in rules_config if r.get("id") == "X5_DISTRICT_DISCREPANCY"), None
+        )
+        hits.append(
+            {
+                "id": rule["id"] if rule else "X5_DISTRICT_DISCREPANCY",
+                "decision": rule.get("decision", "INCLUDE") if rule else "INCLUDE",
+                "reason": rule.get("reason", "") if rule else "",
+                "sticky_note": rule.get("sticky_note", "") if rule else "",
+            }
+        )
+
+    return hits
+
+
+def _extract_document_district(text: str) -> str | None:
+    import re
+
+    m = re.search(
+        r"(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)\s+district",
+        text,
+        flags=re.IGNORECASE,
+    )
+    return m.group(1).lower() if m else None
+
+
+def _extract_filename_district(filename: str) -> str | None:
+    import re
+
+    m = re.search(
+        r"(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth)_?district",
+        filename,
+        flags=re.IGNORECASE,
+    )
+    return m.group(1).lower() if m else None
 
 
 # Wire detectors into the engine evaluate flow.
@@ -383,6 +514,7 @@ _REGISTERED_DETECTORS: list[Any] = [
     _detect_j3_disallowed,
     _detect_f1_stamp_only_fields,
     _detect_f1_date,
+    _detect_x5_exceptions,
 ]
 
 
@@ -480,6 +612,11 @@ class RuleEngine:
                 redactions.extend(hit["redactions"])
             if hit.get("rename_suffix") and rename_suffix is None:
                 rename_suffix = str(hit["rename_suffix"])
+
+        # §5 exceptions override §4 EXCLUDE decisions (INCLUDE wins).
+        fired_ids = set(fired)
+        if fired_ids & _EXCEPTION_RULE_IDS:
+            decision = "INCLUDE"
 
         if decision is None:
             decision = self.rules.get("default_decision", _DEFAULT_DECISION)
