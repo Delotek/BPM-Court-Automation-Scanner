@@ -34,6 +34,8 @@ missing keys):
 
 from __future__ import annotations
 
+import re
+
 import yaml
 from pathlib import Path
 from typing import Any
@@ -506,6 +508,160 @@ def _extract_filename_district(filename: str) -> str | None:
     return m.group(1).lower() if m else None
 
 
+# ------------------------------------------------- §6 + §7 quality checks
+
+
+def _detect_a6_appendix_first_page(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """§6 — "Contents of Appendix" on page 1 → EXCLUDE (do not batch)."""
+    text = _text_lower(ctx)
+    if "contents of appendix" in text:
+        return [
+            {
+                "id": "A6_APPENDIX_FIRST_PAGE",
+                "decision": "EXCLUDE",
+                "reason": '"Contents of Appendix" appears on page 1',
+            }
+        ]
+    return []
+
+
+_ROMAN_RE = r"[ivxlcdm]+"
+
+
+def _check_page_number_gaps(numbers: list[Any]) -> bool:
+    """True when the arabic footer numbers have a gap (missing pages).
+
+    A leading run of roman numerals (front matter i, ii, iii) is skipped; the
+    gap check applies to the arabic sequence only. Non-parsing values are
+    ignored (they may be unnumbered covers/separators).
+    """
+    import re
+
+    arabic: list[int] = []
+    seen_roman = False
+    for value in numbers:
+        s = str(value).strip().lower()
+        if not s:
+            continue
+        if re.fullmatch(_ROMAN_RE, s):
+            seen_roman = True
+            continue
+        if re.fullmatch(r"\d+", s):
+            arabic.append(int(s))
+    if len(arabic) < 2:
+        return False
+    for prev, nxt in zip(arabic, arabic[1:]):
+        if nxt != prev + 1:
+            return True
+    return False
+
+
+# Minimum body weight for a substantive brief: a real brief has section
+# headers, citations, and a page or two of argument. A one-page title-only
+# document is non-substantive.
+_MIN_SUBSTANTIVE_WORDS = 120
+_SUBSTANTIVE_SECTIONS = (
+    "preliminary statement",
+    "statement of the case",
+    "argument",
+    "conclusion",
+    "point one",
+    "questions presented",
+)
+_CITATION_RE = re.compile(
+    r"\b\d{1,3}\s+[A-Z][A-Za-z.0-9 ]{1,20}\.?\s*\d{1,4}\b"
+    r"|(\b[UCS]\\.?S\\.?\b)"
+    r"|\bv\.\s"
+)
+
+
+def _detect_q7_quality(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """§7 — completeness, substantiveness, stricken/sealed, illegibility."""
+    text = _text_lower(ctx)
+    all_text = " ".join(str(t) for t in (ctx.get("page_texts") or [ctx.get("page1_text", "")]))
+    all_text_lower = all_text.lower()
+    hits: list[dict[str, Any]] = []
+
+    # Q7_STRICKEN / Q7_SEALED — designation words on page 1 or in filename.
+    filename = str(ctx.get("filename", "")).lower()
+    if re.search(r"\bstricken\b", text) or "stricken" in filename:
+        hits.append(
+            {
+                "id": "Q7_STRICKEN",
+                "decision": "EXCLUDE",
+                "reason": "STRICKEN designation detected",
+            }
+        )
+    if re.search(r"\bsealed\b", text) or "sealed" in filename:
+        hits.append(
+            {
+                "id": "Q7_SEALED",
+                "decision": "EXCLUDE",
+                "reason": "SEALED designation detected",
+            }
+        )
+
+    # Q7_ILLEGIBLE — image-only / very low text → REVIEW. Only evaluated when
+    # per-page text is available (the pipeline passes all pages); page-1 text
+    # alone cannot judge whole-document legibility.
+    page_texts_raw = ctx.get("page_texts")
+    if page_texts_raw is not None:
+        page_texts = [str(t) for t in page_texts_raw]
+        total_chars = sum(len(t.strip()) for t in page_texts)
+        empty_pages = sum(1 for t in page_texts if len(t.strip()) < 30)
+        if total_chars < 100 or (page_texts and empty_pages > len(page_texts) / 2):
+            hits.append(
+                {
+                    "id": "Q7_ILLEGIBLE",
+                    "decision": "REVIEW",
+                    "reason": "illegible / image-only / handwritten page cannot be OCR-verified",
+                }
+            )
+            return hits  # can't judge substance on unreadable text
+
+    # Substance checks use whatever text we have (page_texts or page 1).
+    page_texts = [str(t) for t in (ctx.get("page_texts") or [ctx.get("page1_text", "")])]
+
+    # Q7_TOC_PAGE_GAP — sequential footer numbering check.
+    footer_numbers = ctx.get("page_footer_numbers")
+    if footer_numbers and _check_page_number_gaps(list(footer_numbers)):
+        hits.append(
+            {
+                "id": "Q7_TOC_PAGE_GAP",
+                "decision": "EXCLUDE",
+                "reason": "page numbering indicates missing pages (gap in sequence)",
+            }
+        )
+
+    # Q7_JOINDER — joinder briefs are non-substantive by rule.
+    if re.search(r"\bjoinder\b", all_text_lower):
+        hits.append(
+            {
+                "id": "Q7_JOINDER",
+                "decision": "EXCLUDE",
+                "reason": "joinder brief flagged as non-substantive",
+            }
+        )
+
+    # Q7_NON_SUBSTANTIVE — word count + section headers + citations. Only
+    # evaluated when per-page text is available: a page-1-only title block
+    # cannot judge whole-document substance.
+    if page_texts_raw is not None:
+        word_count = len(re.findall(r"\b\w+\b", all_text_lower))
+        has_section = any(sec in all_text_lower for sec in _SUBSTANTIVE_SECTIONS)
+        has_citation = bool(_CITATION_RE.search(all_text))
+        if word_count < _MIN_SUBSTANTIVE_WORDS or not (has_section or has_citation):
+            hits.append(
+                {
+                    "id": "Q7_NON_SUBSTANTIVE",
+                    "decision": "EXCLUDE",
+                    "reason": "document lacks substantive legal body (arguments, statement, conclusion, citations)",
+                }
+            )
+
+    return hits
+
+
 # Wire detectors into the engine evaluate flow.
 _REGISTERED_DETECTORS: list[Any] = [
     _detect_jurisdiction_and_court,
@@ -515,6 +671,8 @@ _REGISTERED_DETECTORS: list[Any] = [
     _detect_f1_stamp_only_fields,
     _detect_f1_date,
     _detect_x5_exceptions,
+    _detect_a6_appendix_first_page,
+    _detect_q7_quality,
 ]
 
 
@@ -614,9 +772,22 @@ class RuleEngine:
                 rename_suffix = str(hit["rename_suffix"])
 
         # §5 exceptions override §4 EXCLUDE decisions (INCLUDE wins).
+        # Q7_ILLEGIBLE overrides pure §3/§4 classification EXCLUDEs (unreadable
+        # documents can't be classified), but never a substantive detector
+        # (A6 appendix, STRICKEN/SEALED, sensitive §8/§9 content) — those
+        # stay EXCLUDE.
         fired_ids = set(fired)
         if fired_ids & _EXCEPTION_RULE_IDS:
             decision = "INCLUDE"
+        elif "Q7_ILLEGIBLE" in fired_ids and decision == "EXCLUDE":
+            substantive_excludes = {
+                rid
+                for rid in fired_ids
+                if rid != "Q7_ILLEGIBLE"
+                and rid.startswith(("A6", "S8", "C9", "P12", "Q7", "D10"))
+            }
+            if not substantive_excludes:
+                decision = "REVIEW"
 
         if decision is None:
             decision = self.rules.get("default_decision", _DEFAULT_DECISION)
