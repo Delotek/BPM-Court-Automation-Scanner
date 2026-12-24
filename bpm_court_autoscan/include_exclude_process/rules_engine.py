@@ -662,6 +662,107 @@ def _detect_q7_quality(ctx: dict[str, Any]) -> list[dict[str, Any]]:
     return hits
 
 
+# ------------------------------------------------ §8 sensitive case types
+
+# Full address: house number + street type + optional city/ZIP. Partial
+# addresses (street + city, no house number) are allowed per the Job Aid.
+_FULL_ADDRESS_RE = re.compile(
+    r"\b\d{1,6}\s+[A-Z][A-Za-z0-9 .'-]+\s+"
+    r"(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Place|Pl|Way|Terrace|Ter|Circle|Cir|Parkway|Pkwy|Highway|Hwy)\b",
+    flags=re.IGNORECASE,
+)
+
+# Georgia victim-initials: two standalone capitalised initials (e.g. "A.C.").
+# No trailing \b: after a period, the next char is often punctuation (comma),
+# where \b would fail (period and comma are both non-word chars).
+_INITIALS_RE = re.compile(r"\b[A-Z]\.[A-Z]\.(?![A-Za-z])")
+
+_VICTIM_NAME_HINTS = (
+    "the victim",
+    "victim,",
+    "victim ",
+)
+
+
+def _detect_s8_sensitive(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """§8 — sensitive / restricted case types (text + caption scan)."""
+    text = _text_lower(ctx)
+    all_text = " ".join(
+        str(t) for t in (ctx.get("page_texts") or [ctx.get("page1_text", "")])
+    )
+    all_text_lower = all_text.lower()
+    jurisdiction = str(ctx.get("jurisdiction", "")).lower()
+    hits: list[dict[str, Any]] = []
+
+    if re.search(r"\badoption\b", all_text_lower):
+        hits.append({"id": "S8_ADOPTION", "decision": "EXCLUDE", "reason": "adoption case"})
+    if re.search(r"termination of parental rights", all_text_lower):
+        hits.append({"id": "S8_TPR", "decision": "EXCLUDE", "reason": "termination of parental rights case"})
+    if re.search(r"juvenile delinquen", all_text_lower):
+        hits.append({"id": "S8_JUVENILE", "decision": "EXCLUDE", "reason": "juvenile delinquency case (minor offender)"})
+
+    is_criminal = bool(
+        re.search(r"\bcriminal\b|\bdefendant\b (?:was|is) (?:charged|convicted)|people of the state|state v\.", all_text_lower)
+    )
+
+    # Criminal sexual assault/abuse naming victim (full name) or a minor.
+    sexual_case = bool(re.search(r"sexual (?:assault|abuse|offense)", all_text_lower))
+    if sexual_case:
+        # Full-name victim mention: "the victim, <Capitalized Name>".
+        victim_full_name = re.search(
+            r"victim,?\s+(?:identified as\s+)?([A-Z][a-z]+ [A-Z][a-z]+)", all_text
+        )
+        # Minor mention: "minor, <Name>" or age + name.
+        minor_name = re.search(
+            r"\bminor,?\s+(?:eight|seven|six|nine|ten|five|four|three|eleven|twelve|thirteen|\d{1,2})[- ]year[- ]old\s+([A-Z][a-z]+)", all_text
+        ) or re.search(r"\b(?:child|minor)\b[^.]{0,40}?\b([A-Z][a-z]+ [A-Z](?:\.|[a-z]+))", all_text)
+        if victim_full_name or minor_name:
+            hits.append(
+                {
+                    "id": "S8_SEXUAL_VICTIM_NAME",
+                    "decision": "EXCLUDE",
+                    "reason": "criminal sexual assault case naming victim and/or minor",
+                }
+            )
+        # Graphic descriptions → REVIEW (human sign-off).
+        if re.search(r"graphic (?:detail|description)", all_text_lower) and re.search(
+            r"explicit", all_text_lower
+        ):
+            hits.append(
+                {
+                    "id": "S8_GRAPHIC_ABUSE",
+                    "decision": "REVIEW",
+                    "reason": "graphic descriptions of sexual abuse require human sign-off",
+                }
+            )
+
+    # Georgia: criminal case naming a victim (full name OR initials).
+    if jurisdiction == "georgia" and is_criminal:
+        georgia_victim = re.search(
+            r"victim,?\s+(?:identified as\s+)?([A-Z][a-z]+ [A-Z][a-z]+)", all_text
+        ) or _INITIALS_RE.search(all_text)
+        if georgia_victim:
+            hits.append(
+                {
+                    "id": "S8_GA_VICTIM",
+                    "decision": "EXCLUDE",
+                    "reason": "Georgia criminal case naming victim (full name or initials)",
+                }
+            )
+
+    # Full address with house number → EXCLUDE (partial street+city allowed).
+    if _FULL_ADDRESS_RE.search(all_text):
+        hits.append(
+            {
+                "id": "S8_FULL_ADDRESS",
+                "decision": "EXCLUDE",
+                "reason": "full address with house number detected",
+            }
+        )
+
+    return hits
+
+
 # Wire detectors into the engine evaluate flow.
 _REGISTERED_DETECTORS: list[Any] = [
     _detect_jurisdiction_and_court,
@@ -673,6 +774,7 @@ _REGISTERED_DETECTORS: list[Any] = [
     _detect_x5_exceptions,
     _detect_a6_appendix_first_page,
     _detect_q7_quality,
+    _detect_s8_sensitive,
 ]
 
 
