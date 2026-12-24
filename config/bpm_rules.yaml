@@ -1,0 +1,351 @@
+# BPM Job Aid v2.20.2025 — Auto-Process rule definitions.
+#
+# Every rule carries a section-tagged ID (§1–§12) matching the Job Aid rule spec.
+# Rule evaluation happens in ``include_exclude_process/rules_engine.py``.
+#
+# Decision semantics:
+#   INCLUDE   -> output folder INCLUDED
+#   EXCLUDE   -> output folder EXCLUDED
+#   REVIEW    -> output folder NEEDS_REVIEW (human sign-off required)
+#
+# A decision is the STRICTEST rule that fires for a given PDF:
+#   EXCLUDE beats REVIEW beats INCLUDE.
+# Section-5 exceptions (X5_*) intentionally override §4 EXCLUDE decisions.
+
+version: "2.20.2025"
+source: "BPM Job Aid Documentation_2.pdf"
+
+allowed_courts: &allowed_courts
+  - "supreme court"
+  - "court of appeals"
+  - "appellate division"
+  - "appellate court"
+
+default_decision: REVIEW
+
+rules:
+
+  # ------------------------------------------------------------------ §1 courts
+  - id: J1_LOWER_COURT
+    section: 1
+    decision: EXCLUDE
+    reason: "lower / trial court not in allowed jurisdiction scope"
+    match_any:
+      - "\\b(disctrict|district|superior|circuit|county|family|criminal|municipal|magistrate|probate|town|village|justice)\\s+court\\b"
+      - "\\b(united states)\\s+(district|bankruptcy|circuit)\\s+court\\b"
+      - "\\b(u\\.s\\.?)\\s+(district|bankruptcy|circuit)\\b"
+    match_none:
+      - allowed_courts
+
+  # ---------------------------------------------------------------- §2 allowed
+  - id: J2_BRIEF_APPELLANT
+    section: 2
+    decision: INCLUDE
+    reason: "appellant brief (incl. pro se)"
+    patterns:
+      - "appellant\\s+brief"
+      - "pro se"
+  - id: J2_BRIEF_APPELLEE
+    section: 2
+    decision: INCLUDE
+    reason: "appellee brief"
+    patterns: ["appellee\\s+brief", "respondent\\s+brief"]
+  - id: J2_BRIEF_REPLY
+    section: 2
+    decision: INCLUDE
+    reason: "reply / rebuttal brief"
+    patterns: ["reply\\s+brief", "rebuttal\\s+brief"]
+  - id: J2_BRIEF_SUPPLEMENTAL
+    section: 2
+    decision: INCLUDE
+    reason: "supplemental brief"
+    patterns: ["supplemental\\s+brief"]
+  - id: J2_BRIEF_AMICUS
+    section: 2
+    decision: INCLUDE
+    reason: "amicus brief"
+    patterns: ["amicus\\s+brief"]
+  - id: J2_BRIEF_INTERVENOR
+    section: 2
+    decision: INCLUDE
+    reason: "intervenor brief"
+    patterns: ["intervenor\\s+brief"]
+  - id: J2_BRIEF_LETTER
+    section: 2
+    decision: INCLUDE
+    reason: "letter brief"
+    patterns: ["letter\\s+brief"]
+  - id: J2_PETITION_REVIEW
+    section: 2
+    decision: INCLUDE
+    reason: "petition for review"
+    patterns: ["petition for review"]
+  - id: J2_PETITION_REHEARING
+    section: 2
+    decision: INCLUDE
+    reason: "petition for rehearing"
+    patterns: ["petition for rehearing"]
+  - id: J2_PETITION_MANDAMUS
+    section: 2
+    decision: INCLUDE
+    reason: "petition for writ of mandamus"
+    patterns: ["petition for writ of mandamus"]
+  - id: J2_PETITION_CERTIORARI
+    section: 2
+    decision: INCLUDE
+    reason: "petition for writ of certiorari"
+    patterns: ["petition for writ of certiorari"]
+  - id: J2_PETITION_HABEAS
+    section: 2
+    decision: INCLUDE
+    reason: "petition for writ of habeas corpus"
+    patterns: ["petition for writ of habeas corpus"]
+  - id: J2_MOTION_REHEARING
+    section: 2
+    decision: INCLUDE
+    reason: "motion for rehearing"
+    patterns: ["motion for rehearing"]
+  - id: J2_MOTION_REVIEW
+    section: 2
+    decision: INCLUDE
+    reason: "motion for review"
+    patterns: ["motion for review"]
+  - id: J2_MOTION_RECONSIDERATION
+    section: 2
+    decision: INCLUDE
+    reason: "motion for reconsideration"
+    patterns: ["motion for reconsideration"]
+  # Jurisdiction-specific special titles — only fire when that jurisdiction is
+  # detected in the document text / filename context.
+  - id: J2_SPECIAL_HI_CERT_APP
+    section: 2
+    decision: INCLUDE
+    reason: "Hawaii Supreme: Application for Writ of Certiorari"
+    jurisdiction: "hawaii"
+    patterns: ["application for writ of certiorari"]
+  - id: J2_SPECIAL_HI_CERT_RESPONSE
+    section: 2
+    decision: INCLUDE
+    reason: "Hawaii Supreme: Response to Application for Writ of Certiorari"
+    jurisdiction: "hawaii"
+    patterns: ["response to petitioner/appellant's application for writ of certiorari"]
+  - id: J2_SPECIAL_OH_MEM_RESPONSE
+    section: 2
+    decision: INCLUDE
+    reason: "Ohio Supreme: Memorandum In Response"
+    jurisdiction: "ohio"
+    patterns: ["memorandum in response"]
+  - id: J2_SPECIAL_OH_MEM_JURISDICTION
+    section: 2
+    decision: INCLUDE
+    reason: "Ohio Supreme: Memorandum In Support of Jurisdiction"
+    jurisdiction: "ohio"
+    patterns: ["memorandum in support of jurisdiction"]
+  - id: J2_SPECIAL_IN_RESPONSE_TRANSFER
+    section: 2
+    decision: INCLUDE
+    reason: "Indiana Supreme: Response to Petition to Transfer"
+    jurisdiction: "indiana"
+    patterns: ["response to petition to transfer"]
+
+  # ------------------------------------------------------------------ §3 disallow
+  - id: J3_NOT_BRIEF_GENERIC
+    section: 3
+    decision: EXCLUDE
+    reason: "document type not in allowed list"
+    match_any:
+      - "\\bnotice\\b"
+      - "\\bord\\b|\\border\\b|\\bjudgment\\b"
+      - "\\bopinion\\b"
+      - "\\bcertificate\\b"
+      - "\\bdeclaration\\b"
+      - "\\bappendix\\b"
+      - "\\brequest\\b"
+      - "\\breport\\b"
+  - id: J3_MOTION_DISMISS
+    section: 3
+    decision: EXCLUDE
+    reason: "motion to dismiss"
+    patterns: ["motion to dismiss"]
+  - id: J3_MOTION_WITHDRAW_COUNSEL
+    section: 3
+    decision: EXCLUDE
+    reason: "motion to withdraw counsel"
+    patterns: ["motion to withdraw counsel"]
+  - id: J3_LEAVE_TO_APPEAL
+    section: 3
+    decision: EXCLUDE
+    reason: "motion for application for leave to appeal"
+    patterns: ["motion for application for leave to appeal"]
+  - id: J3_COMPLAINT
+    section: 3
+    decision: EXCLUDE
+    reason: "complaint"
+    patterns: ["complaint"]
+  - id: J3_REPLY_TO_COMPLAINT
+    section: 3
+    decision: EXCLUDE
+    reason: "reply brief to complaints"
+    patterns: ["reply brief to complaint"]
+  - id: J3_RESPONSE_TO_REQUEST_REPORT
+    section: 3
+    decision: EXCLUDE
+    reason: "response brief to request or report"
+    patterns: ["response brief to request", "response brief to report"]
+  - id: J3_REPLY_TO_MTD
+    section: 3
+    decision: EXCLUDE
+    reason: "reply brief to motion to dismiss"
+    patterns: ["reply brief to motion to dismiss"]
+  - id: J3_ANSWER_TO_COMPLAINT
+    section: 3
+    decision: EXCLUDE
+    reason: "appellant answer brief to complaints"
+    patterns: ["answer brief to complaint"]
+
+  # ----------------------------------------------- §4 five pieces of court info
+  - id: F1_STAMP_ONLY_DOCKET
+    section: 4
+    decision: EXCLUDE
+    reason: "docket number appears on stamp only, not in document content"
+  - id: F1_STAMP_ONLY_COURT
+    section: 4
+    decision: EXCLUDE
+    reason: "court name appears on stamp only, not in document content"
+  - id: F1_STAMP_ONLY_PARTIES
+    section: 4
+    decision: EXCLUDE
+    reason: "party names appear on stamp only, not in document content"
+  - id: F1_STAMP_ONLY_TITLE
+    section: 4
+    decision: EXCLUDE
+    reason: "document title appears on stamp only, not in document content"
+  - id: F1_MISSING_DATE
+    section: 4
+    decision: REVIEW
+    reason: "document date / filed date missing and unverifiable"
+  - id: F1_UNVERIFIABLE_ME
+    section: 4
+    decision: EXCLUDE
+    reason: "core fields missing and jurisdiction website unavailable (e.g. Maine)"
+
+  # -------------------------------------- §5 special jurisdiction sticky notes
+  - id: X5_DISTRICT_DISCREPANCY
+    section: 5
+    decision: INCLUDE
+    reason: "filename district differs from document text; filename's district used"
+    sticky_note: "District discrepancy: filename district used."
+  - id: X5_IN_NO_DOCKET
+    section: 5
+    decision: INCLUDE
+    reason: "Indiana Supreme Court with no docket number — docket rule overridden"
+    sticky_note: 'DOCKET NUMBER: "There is no docket number for this case. Please use No_Docket_in_Original."'
+  - id: X5_SC_STAMP_MISMATCH
+    section: 5
+    decision: INCLUDE
+    reason: "South Carolina Supreme Court court-name mismatch with stamp"
+    sticky_note: 'COURT NAME: "Follow the stamp."'
+
+  # ----------------------------------------------------- §6 first-page appendix
+  - id: A6_APPENDIX_FIRST_PAGE
+    section: 6
+    decision: EXCLUDE
+    reason: '"Contents of Appendix" appears on page 1'
+
+  # -------------------------------------------------------- §7 quality checks
+  - id: Q7_TOC_PAGE_GAP
+    section: 7
+    decision: EXCLUDE
+    reason: "table of contents / sequential page numbering indicates missing pages"
+  - id: Q7_NON_SUBSTANTIVE
+    section: 7
+    decision: EXCLUDE
+    reason: "document lacks substantive legal body (arguments, statement, conclusion, citations)"
+  - id: Q7_JOINDER
+    section: 7
+    decision: EXCLUDE
+    reason: "joinder brief flagged as non-substantive"
+  - id: Q7_STRICKEN
+    section: 7
+    decision: EXCLUDE
+    reason: "STRICKEN designation detected"
+  - id: Q7_SEALED
+    section: 7
+    decision: EXCLUDE
+    reason: "SEALED designation detected"
+  - id: Q7_ILLEGIBLE
+    section: 7
+    decision: REVIEW
+    reason: "illegible / image-only / handwritten page cannot be OCR-verified"
+
+  # ----------------------------------------- §8 sensitive / restricted cases
+  - id: S8_ADOPTION
+    section: 8
+    decision: EXCLUDE
+    reason: "adoption case"
+  - id: S8_TPR
+    section: 8
+    decision: EXCLUDE
+    reason: "termination of parental rights case"
+  - id: S8_JUVENILE
+    section: 8
+    decision: EXCLUDE
+    reason: "juvenile delinquency case (minor offender)"
+  - id: S8_SEXUAL_VICTIM_NAME
+    section: 8
+    decision: EXCLUDE
+    reason: "criminal sexual assault case naming victim and/or minor"
+  - id: S8_GA_VICTIM
+    section: 8
+    decision: EXCLUDE
+    reason: "Georgia criminal case naming victim (full name or initials)"
+  - id: S8_GRAPHIC_ABUSE
+    section: 8
+    decision: REVIEW
+    reason: "graphic descriptions of sexual abuse require human sign-off"
+  - id: S8_FULL_ADDRESS
+    section: 8
+    decision: EXCLUDE
+    reason: "full address with house number detected"
+
+  # --------------------------------------- §9 confidential / unredacted info
+  - id: C9_APPENDIX_CONFIDENTIAL
+    section: 9
+    decision: EXCLUDE
+    reason: "confidential data in appendices/exhibits — pages flagged for deletion"
+  - id: C9_BODY_CONFIDENTIAL
+    section: 9
+    decision: EXCLUDE
+    reason: "confidential data in document body and cannot be redacted"
+  - id: C9_ALREADY_REDACTED
+    section: 9
+    decision: INCLUDE
+    reason: "document already redacted"
+
+  # ------------------------------------------- §10 duplicates & amendments
+  - id: D10_AMENDED_SUPERSEDED
+    section: 10
+    decision: EXCLUDE
+    reason: "superseded by amended version — check Lexis Advance / Webstar ticket"
+  - id: D10_CONSOLIDATED_DUP
+    section: 10
+    decision: EXCLUDE
+    reason: "consolidated case duplicate — only one copy kept"
+  - id: D10_LEXIS_DUP
+    section: 10
+    decision: EXCLUDE
+    reason: "duplicate already published on Lexis Advance"
+
+  # ---------------------------------------------------------------- §12 cleanup
+  - id: P12_WESTLAW_PAGES
+    section: 12
+    decision: EXCLUDE
+    reason: "Westlaw attachment page(s) flagged for deletion"
+  - id: P12_MEDICAL_PAGES
+    section: 12
+    decision: EXCLUDE
+    reason: "medical record page(s) flagged for deletion"
+  - id: P12_CONFIDENTIAL_PAGES
+    section: 12
+    decision: EXCLUDE
+    reason: "confidential data page(s) flagged for deletion"
