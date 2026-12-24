@@ -249,12 +249,140 @@ def _detect_j3_disallowed(ctx: dict[str, Any]) -> list[dict[str, Any]]:
     return hits
 
 
+# Page geometry: blocks whose rect sits within 60pt of any page edge count as
+# stamp / margin / header-footer furniture rather than document content.
+STAMP_MARGIN_PT = 60
+
+
+def _is_stamp_rect(rect: Any, page_width: float = 612.0, page_height: float = 792.0) -> bool:
+    """True when an annotation/text block rect sits inside the page margin band
+    (typical stamp / header / footer region), outside document body content."""
+    try:
+        x0, y0, x1, y1 = (float(v) for v in rect)
+    except (TypeError, ValueError):
+        return False
+    return (
+        x0 <= STAMP_MARGIN_PT
+        or y0 <= STAMP_MARGIN_PT
+        or x1 >= page_width - STAMP_MARGIN_PT
+        or y1 >= page_height - STAMP_MARGIN_PT
+    )
+
+
+def _block_text_matches(text: str, patterns: list[str]) -> bool:
+    import re
+
+    return any(re.search(pat, text, flags=re.IGNORECASE) for pat in patterns)
+
+
+def _detect_f1_stamp_only_fields(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """§4 — docket / court / parties / title must appear in document CONTENT,
+    not stamp-only.
+
+    For each of the 4 core fields: if the audit value is missing AND a
+    margin-band (stamp) block carries a matching pattern, fire the matching
+    F1_STAMP_ONLY_* rule (EXCLUDE).
+    """
+    rules_config = ctx.get("rules_config", {}).get("rules", [])
+    text = _text_lower(ctx)
+    blocks = ctx.get("page1_text_blocks") or []
+    page_width = float(ctx.get("page_width", 612.0))
+    page_height = float(ctx.get("page_height", 792.0))
+
+    stamp_blocks = [
+        b
+        for b in blocks
+        if isinstance(b, dict)
+        and _is_stamp_rect(b.get("rect", []), page_width, page_height)
+    ]
+    stamp_text = " ".join(str(b.get("text", "")) for b in stamp_blocks).lower()
+
+    field_map = {
+        "docket": (
+            "F1_STAMP_ONLY_DOCKET",
+            [r"\bdocket\s*(?:no|number|#)?\s*[:#]?\s*\d", r"\b\d{4}-\d{5}\b"],
+        ),
+        "court": (
+            "F1_STAMP_ONLY_COURT",
+            [r"supreme\s+court", r"court of appeals", r"appellate"],
+        ),
+        "parties": (
+            "F1_STAMP_ONLY_PARTIES",
+            [r" v\. ", r"\bv\.\b", r"plaintiff", r"defendant", r"appellant"],
+        ),
+        "title": (
+            "F1_STAMP_ONLY_TITLE",
+            [r"brief", r"petition", r"motion"],
+        ),
+    }
+
+    hits: list[dict[str, Any]] = []
+    for field_key, (rule_id, pats) in field_map.items():
+        value = ctx.get(field_key)
+        if value and str(value).strip():
+            continue  # field present in body → not stamp-only
+        if not stamp_text:
+            continue
+        if _block_text_matches(stamp_text, pats):
+            rule = next(
+                (r for r in rules_config if r.get("id") == rule_id), None
+            )
+            hits.append(
+                {
+                    "id": rule_id,
+                    "decision": rule.get("decision", "EXCLUDE") if rule else "EXCLUDE",
+                    "reason": rule.get("reason", "") if rule else "",
+                }
+            )
+    return hits
+
+
+def _detect_f1_date(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """§4 — Document Date / Filed Date is REQUIRED but EXEMPT from the
+    content-only rule (stamp / filename / metadata fallbacks allowed).
+
+    Missing entirely → F1_MISSING_DATE (REVIEW). Jurisdictions with no
+    court-website metadata (e.g. Maine) and no date at all →
+    F1_UNVERIFIABLE_ME (EXCLUDE).
+    """
+    rules_config = ctx.get("rules_config", {}).get("rules", [])
+    jurisdiction = str(ctx.get("jurisdiction", "")).lower()
+    date_value = ctx.get("date")
+    if date_value and str(date_value).strip():
+        return []
+
+    missing_rule = next(
+        (r for r in rules_config if r.get("id") == "F1_MISSING_DATE"), None
+    )
+    unverifiable_rule = next(
+        (r for r in rules_config if r.get("id") == "F1_UNVERIFIABLE_ME"), None
+    )
+
+    if jurisdiction == "maine":
+        return [
+            {
+                "id": unverifiable_rule["id"],
+                "decision": unverifiable_rule.get("decision", "EXCLUDE"),
+                "reason": unverifiable_rule.get("reason", ""),
+            }
+        ]
+    return [
+        {
+            "id": missing_rule["id"],
+            "decision": missing_rule.get("decision", "REVIEW"),
+            "reason": missing_rule.get("reason", ""),
+        }
+    ]
+
+
 # Wire detectors into the engine evaluate flow.
 _REGISTERED_DETECTORS: list[Any] = [
     _detect_jurisdiction_and_court,
     _detect_j1_lower_court,
     _detect_j2_allowed_titles,
     _detect_j3_disallowed,
+    _detect_f1_stamp_only_fields,
+    _detect_f1_date,
 ]
 
 

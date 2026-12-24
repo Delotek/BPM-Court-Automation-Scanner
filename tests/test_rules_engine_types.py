@@ -9,24 +9,28 @@ special titles (Hawaii/Ohio/Indiana exact strings).
 §3 — Disallowed: notices/orders/opinions/certificates/declarations/appendices/
 requests/reports + named titles incl. "Motion to dismiss", "Complaint",
 etc.; anything not in §2 → EXCLUDE.
+
+Note: per §4 the Document Date is REQUIRED, so an otherwise-allowed document
+missing its date resolves to REVIEW (F1_MISSING_DATE). Tests asserting INCLUDE
+therefore always supply a date.
 """
 
 from __future__ import annotations
 
-_CTX = {
-    "page1_text": "",
-    "filename": "",
-    "jurisdiction": None,
-}
+from bpm_court_autoscan.include_exclude_process.rules_engine import (
+    RuleEngine,
+    load_rules,
+)
 
 
 def _engine(ctx: dict) -> dict:
-    from bpm_court_autoscan.include_exclude_process.rules_engine import (
-        RuleEngine,
-        load_rules,
-    )
-
-    return RuleEngine(load_rules(), ctx=_CTX | ctx).evaluate()
+    base = {
+        "page1_text": "",
+        "filename": "",
+        "jurisdiction": None,
+        "date": "11/19/2025",
+    }
+    return RuleEngine(load_rules(), ctx=base | ctx).evaluate()
 
 
 def test_j1_supreme_court_with_allowed_title_include():
