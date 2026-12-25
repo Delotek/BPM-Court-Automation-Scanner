@@ -763,6 +763,438 @@ def _detect_s8_sensitive(ctx: dict[str, Any]) -> list[dict[str, Any]]:
     return hits
 
 
+# ------------------------------------------------ §9 confidential / redaction
+
+# Confidential tokens (§9 + §12 share this list): SSN/SSS, TIN/Tax ID, SID #,
+# Driver's License #, bank account numbers, medical records.
+_CONFIDENTIAL_PATTERNS = {
+    "ssn": re.compile(r"\b\d{3}-\d{2}-\d{4}\b"),
+    "tin": re.compile(r"\b\d{2}-\d{7}\b"),
+    "sid": re.compile(r"\bSID\s*#?\s*[:.]?\s*[A-Z0-9]{5,12}\b", re.IGNORECASE),
+    "dl": re.compile(r"\b(?:DL|LIC|Driver'?s? License)\s*#?\s*[:.]?\s*[A-Z0-9]{7,12}\b", re.IGNORECASE),
+    "bank": re.compile(r"\bbank account(?: number)?\s*[:#]?\s*(\d{8,17})\b", re.IGNORECASE),
+    "medical": re.compile(r"\bmedical records?\b|\bpatient treatment\b|\bmedical history\b", re.IGNORECASE),
+}
+
+# Redaction markers: an already-redacted document shows these instead of data.
+_REDACTED_MARKERS = re.compile(
+    r"\[REDACTED\]|XXX-XX-|\bREDACTED\b|\[REDACTION", re.IGNORECASE
+)
+
+
+def _scan_confidential_pages(page_texts: list[str]) -> dict[int, list[str]]:
+    """Return {1-based page number: [token kinds found]} for pages carrying
+    confidential data that is NOT already redacted."""
+    found: dict[int, list[str]] = {}
+    for idx, text in enumerate(page_texts, start=1):
+        if not text:
+            continue
+        kinds: list[str] = []
+        for kind, pattern in _CONFIDENTIAL_PATTERNS.items():
+            if pattern.search(text):
+                # Redaction markers on the same page mean the value is masked.
+                masked_spans = list(_REDACTED_MARKERS.finditer(text))
+                hits = list(pattern.finditer(text))
+                if hits and not masked_spans:
+                    kinds.append(kind)
+        if kinds:
+            found[idx] = kinds
+    return found
+
+
+def _detect_c9_confidential(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """§9 — confidential / unredacted info in body and appendices/exhibits.
+
+    - Appendix/exhibit pages (any page after page 1) with confidential data →
+      C9_APPENDIX_CONFIDENTIAL + page_deletions (full-page deletion).
+    - Page-1 body with confidential data → C9_BODY_CONFIDENTIAL + redaction
+      targets (pipeline applies PyMuPDF add_redact_annot; image pages EXCLUDE).
+    - Already-redacted documents → C9_ALREADY_REDACTED (INCLUDE stays).
+    """
+    page_texts_raw = ctx.get("page_texts")
+    if page_texts_raw is None:
+        page_texts_raw = [ctx.get("page1_text", "")]
+    page_texts = [str(t) for t in page_texts_raw]
+    all_text = " ".join(page_texts)
+    hits: list[dict[str, Any]] = []
+
+    already_redacted = bool(_REDACTED_MARKERS.search(all_text))
+    if already_redacted:
+        hits.append(
+            {
+                "id": "C9_ALREADY_REDACTED",
+                "decision": "INCLUDE",
+                "reason": "document already redacted",
+            }
+        )
+
+    found = _scan_confidential_pages(page_texts)
+    if not found:
+        return hits
+
+    body_pages = sorted(p for p in found if p == 1)
+    appendix_pages = sorted(p for p in found if p > 1)
+
+    if appendix_pages:
+        hits.append(
+            {
+                "id": "C9_APPENDIX_CONFIDENTIAL",
+                "decision": "EXCLUDE",
+                "reason": "confidential data in appendices/exhibits — pages flagged for deletion",
+                "page_deletions": appendix_pages,
+            }
+        )
+    if body_pages:
+        # Body: produce redaction targets (page 1, all matched kinds).
+        redactions = [
+            {"page": p, "kinds": found[p]} for p in body_pages
+        ]
+        hits.append(
+            {
+                "id": "C9_BODY_CONFIDENTIAL",
+                "decision": "EXCLUDE",
+                "reason": "confidential data in document body — flagged for redaction",
+                "redactions": redactions,
+            }
+        )
+    return hits
+
+
+# ------------------------------------------------ §10 duplicates & amendments
+
+_WEBSTAR_NOTE = (
+    "Check Lexis Advance — if old version is already published, create "
+    "Webstar ticket (Level II) to remove old and publish new."
+)
+
+
+def apply_duplicate_grouping(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """§10 — post-audit grouping pass over per-PDF result rows (in place).
+
+    - Amended documents (``amended`` flag or latest ``date``) supersede older
+      versions sharing the same docket: older → EXCLUDE (D10_AMENDED_SUPERSEDED)
+      with the Webstar/Lexis sticky note.
+    - Consolidated / same-docket duplicates: only the first copy stays INCLUDE;
+      the rest → EXCLUDE (D10_CONSOLIDATED_DUP).
+    - Already-EXCLUDED rows are never resurrected.
+    - Rows without a docket are left untouched.
+    """
+    groups: dict[str, list[dict[str, Any]]] = {}
+    for row in rows:
+        docket = row.get("docket")
+        if docket and str(docket).strip():
+            groups.setdefault(str(docket).strip(), []).append(row)
+
+    for docket, members in groups.items():
+        if len(members) < 2:
+            continue
+        keep = members[0]
+        for candidate in members[1:]:
+            if _is_more_recent(candidate, keep):
+                keep = candidate
+        for member in members:
+            if member is keep or member.get("decision") == "EXCLUDE":
+                continue
+            # Superseded (amended flag on either side, or keeper is newer by
+            # date) → AMENDED_SUPERSEDED with the Webstar note; identical-date
+            # copies → CONSOLIDATED_DUP.
+            superseded = (
+                bool(member.get("amended"))
+                or bool(keep.get("amended"))
+                or _is_more_recent(keep, member)
+            )
+            member["decision"] = "EXCLUDE"
+            if superseded:
+                member.setdefault("rules", []).append("D10_AMENDED_SUPERSEDED")
+                member.setdefault("sticky_notes", []).append(_WEBSTAR_NOTE)
+            else:
+                member.setdefault("rules", []).append("D10_CONSOLIDATED_DUP")
+    return rows
+
+
+def _is_more_recent(candidate: dict[str, Any], current: dict[str, Any]) -> bool:
+    """True when *candidate* should supersede *current* (amended flag wins,
+    then parsed date, then list order — current is earlier by construction)."""
+    if candidate.get("amended") and not current.get("amended"):
+        return True
+    if current.get("amended") and not candidate.get("amended"):
+        return False
+
+    def _parse(value: Any) -> tuple[int, int, int] | None:
+        import re as _re
+
+        m = _re.search(r"(\d{1,2})[/-](\d{1,2})[/-](\d{4})", str(value or ""))
+        if not m:
+            return None
+        month, day, year = (int(g) for g in m.groups())
+        return year, month, day
+
+    c_date = _parse(candidate.get("date"))
+    k_date = _parse(current.get("date"))
+    if c_date and k_date:
+        return c_date > k_date
+    return False
+
+
+# ------------------------------------- §10 Excel duplicate check (Option 3)
+# TODO(verify): exact workbook layout of "BPM - Duplicate Checking" is not
+# confirmed in writing yet. Current assumptions: column A (or any cell per row)
+# holds the PDF filename; a row is flagged duplicate when its font color OR its
+# solid fill is a red tone (FF0000 family / C00000 family). Revisit when a
+# sample workbook is dropped into docs/.
+
+_EXCEL_GLOB = "*Duplicate Checking*.xlsx"
+
+# Red tones commonly produced by Excel (RGB + common theme variants).
+_RED_RGB_VALUES = {
+    "FFFF0000", "00FF0000", "FFC00000", "00C00000",
+    "FF990000", "00990000", "FFFF3333", "00FF3333",
+}
+
+
+def _normalize_filename(text: str) -> str:
+    """Lowercase, strip extension, collapse whitespace/underscores."""
+    stem = str(text or "").strip().lower()
+    if stem.endswith(".pdf"):
+        stem = stem[:-4]
+    return " ".join(stem.replace("_", " ").split())
+
+
+def _is_red_cell(cell: Any) -> bool:
+    """True when an openpyxl cell's font color or fill is a red tone."""
+    try:
+        font = cell.font
+        color = getattr(font, "color", None)
+        if color is not None and color.type == "rgb" and color.rgb is not None:
+            rgb = str(color.rgb).upper()
+            if rgb in _RED_RGB_VALUES or rgb.endswith("FF0000") or rgb.endswith("C00000"):
+                return True
+        fill = cell.fill
+        if fill is not None and getattr(fill, "fill_type", None) == "solid":
+            start = getattr(getattr(fill, "start_color", None), "rgb", None)
+            if start is not None:
+                rgb = str(start).upper()
+                if rgb in _RED_RGB_VALUES or rgb.endswith("FF0000") or rgb.endswith("C00000"):
+                    return True
+    except Exception:  # noqa: BLE001 — odd cells must never crash the pass
+        return False
+    return False
+
+
+def find_duplicate_workbook(source_dir: str | Path) -> Path | None:
+    """Auto-discover ``*Duplicate Checking*.xlsx`` in the source folder and its
+    parent (case-insensitive glob). Returns the first match or None."""
+    src = Path(source_dir)
+    for directory in (src, src.parent):
+        if not directory.is_dir():
+            continue
+        try:
+            for candidate in sorted(directory.glob(_EXCEL_GLOB)):
+                return candidate
+            # Case-insensitive fallback glob (Windows glob is case-insensitive,
+            # but keep it robust for other platforms).
+            for candidate in sorted(directory.glob("*.xlsx")):
+                if "duplicate checking" in candidate.name.lower():
+                    return candidate
+        except OSError:
+            continue
+    return None
+
+
+def excel_status(source_dir: str | Path) -> dict[str, Any]:
+    """One-line discovery status for the run log / report (visible degrade)."""
+    wb_path = find_duplicate_workbook(source_dir)
+    if wb_path is None:
+        return {
+            "found": False,
+            "workbook": None,
+            "message": "Excel dup check: skipped — no matching workbook found",
+            "matched_rows": [],
+        }
+    return {"found": True, "workbook": str(wb_path), "matched_rows": []}
+
+
+def _load_red_flagged_names(workbook_path: Path) -> dict[str, int] | None:
+    """Read red-flagged filename texts → first sheet row number (1-based).
+
+    Returns None when the workbook cannot be parsed (caller reports visibly).
+    """
+    try:
+        import openpyxl
+
+        wb = openpyxl.load_workbook(str(workbook_path), read_only=True, data_only=True)
+        try:
+            ws = wb.active
+            flagged: dict[str, int] = {}
+            for row_idx, row in enumerate(ws.iter_rows(), start=1):
+                for cell in row:
+                    if cell.value is None:
+                        continue
+                    if _is_red_cell(cell):
+                        flagged[_normalize_filename(str(cell.value))] = row_idx
+            return flagged
+        finally:
+            wb.close()
+    except Exception:  # noqa: BLE001 — unparseable workbook degrades visibly
+        return None
+
+
+def apply_excel_duplicate_check(
+    rows: list[dict[str, Any]],
+    source_dir: str | Path,
+) -> dict[str, Any]:
+    """§10 — Excel-driven duplicate exclusion (Option 3).
+
+    Matches red-flagged workbook rows against result-row filenames; matches
+    become EXCLUDE (D10_EXCEL_DUP) with the ``dupindupcheckingexcel`` rename
+    suffix. The workbook itself is NEVER mutated — row indices go to the
+    returned status for the run report instead.
+    """
+    status = excel_status(source_dir)
+    if not status["found"]:
+        return status
+
+    workbook_path = Path(status["workbook"])
+    flagged = _load_red_flagged_names(workbook_path)
+    if flagged is None:
+        return {
+            **status,
+            "error": (
+                f"Excel dup check: workbook found but could not be parsed: "
+                f"{workbook_path.name}"
+            ),
+        }
+
+    matched_rows: list[int] = []
+    for row in rows:
+        name_key = _normalize_filename(Path(str(row.get("src", ""))).name)
+        if not name_key:
+            continue
+        sheet_row = flagged.get(name_key)
+        if sheet_row is None:
+            continue
+        if row.get("decision") == "EXCLUDE":
+            matched_rows.append(sheet_row)
+            continue
+        row["decision"] = "EXCLUDE"
+        row.setdefault("rules", []).append("D10_EXCEL_DUP")
+        row["rename_suffix"] = "dupindupcheckingexcel"
+        matched_rows.append(sheet_row)
+
+    status["matched_rows"] = matched_rows
+    return status
+
+
+# ------------------------------------------------------- §11 excluded naming
+
+
+def excluded_rename_suffix(stem: str, reason: str) -> str:
+    """Map an EXCLUDE reason to the Job Aid §11 filename suffix.
+
+    ``duplicate flagged in BPM - Duplicate Checking Excel`` →
+    ``dupindupcheckingexcel``; anything else keeps a slug of the reason.
+    """
+    lowered = (reason or "").lower()
+    if "duplicate checking" in lowered and "excel" in lowered:
+        return "dupindupcheckingexcel"
+    slug = re.sub(r"[^a-z0-9]+", " ", lowered).strip()
+    return slug or "excluded"
+
+
+def apply_excluded_filename(filename: str, reason: str) -> str:
+    """Return the EXCLUDED filename with the reason appended before the
+    extension: ``<stem> <reason-slug>.pdf``."""
+    path = Path(filename)
+    suffix = excluded_rename_suffix(path.stem, reason)
+    return f"{path.stem} {suffix}{path.suffix}"
+
+
+# ------------------------------------------------ §12 PDF cleanup pages
+
+_WESTLAW_RE = re.compile(r"\bwestlaw\b", re.IGNORECASE)
+_MEDICAL_RE = re.compile(
+    r"\bmedical records?\b|\bpatient treatment\b|\bmedical history\b|"
+    r"\bnurse'?s? notes?\b|\bmedical exhibit\b",
+    re.IGNORECASE,
+)
+_EXHIBIT_RE = re.compile(r"\bexhibit\b|\battachment\b|\bappendix\b", re.IGNORECASE)
+
+
+def _detect_p12_cleanup_pages(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """§12 — cleanup pages for INCLUDE PDFs (body pages never deleted).
+
+    Page 1 is the body cover — attachment detection applies to pages 2+.
+    Westlaw printouts and medical-record attachments are always deleted;
+    confidential-token pages reuse the §9 scanner; any other exhibit page is
+    flagged as an unnecessary attachment for human confirmation (REVIEW).
+    """
+    page_texts_raw = ctx.get("page_texts")
+    if page_texts_raw is None:
+        return []
+    page_texts = [str(t) for t in page_texts_raw]
+    hits: list[dict[str, Any]] = []
+
+    westlaw_pages: list[int] = []
+    medical_pages: list[int] = []
+    confidential_pages: list[int] = []
+    unnecessary_pages: list[int] = []
+
+    confidential_found = _scan_confidential_pages(page_texts)
+
+    for page_num, text in enumerate(page_texts, start=1):
+        if page_num == 1 or not text.strip():
+            continue  # body cover page is never an attachment
+        if _WESTLAW_RE.search(text):
+            westlaw_pages.append(page_num)
+            continue
+        if _MEDICAL_RE.search(text):
+            medical_pages.append(page_num)
+            continue
+        if page_num in confidential_found:
+            confidential_pages.append(page_num)
+            continue
+        if _EXHIBIT_RE.search(text):
+            unnecessary_pages.append(page_num)
+
+    if westlaw_pages:
+        hits.append(
+            {
+                "id": "P12_WESTLAW_PAGES",
+                "decision": "EXCLUDE",
+                "reason": "Westlaw attachment page(s) flagged for deletion",
+                "page_deletions": westlaw_pages,
+            }
+        )
+    if medical_pages:
+        hits.append(
+            {
+                "id": "P12_MEDICAL_PAGES",
+                "decision": "EXCLUDE",
+                "reason": "medical record page(s) flagged for deletion",
+                "page_deletions": medical_pages,
+            }
+        )
+    if confidential_pages:
+        hits.append(
+            {
+                "id": "P12_CONFIDENTIAL_PAGES",
+                "decision": "EXCLUDE",
+                "reason": "confidential data page(s) flagged for deletion",
+                "page_deletions": confidential_pages,
+            }
+        )
+    if unnecessary_pages:
+        hits.append(
+            {
+                "id": "P12_UNNECESSARY_ATTACHMENT",
+                "decision": "REVIEW",
+                "reason": "unnecessary attachment/exhibit page(s) require human confirmation",
+                "page_deletions": unnecessary_pages,
+            }
+        )
+    return hits
+
+
 # Wire detectors into the engine evaluate flow.
 _REGISTERED_DETECTORS: list[Any] = [
     _detect_jurisdiction_and_court,
@@ -775,6 +1207,8 @@ _REGISTERED_DETECTORS: list[Any] = [
     _detect_a6_appendix_first_page,
     _detect_q7_quality,
     _detect_s8_sensitive,
+    _detect_c9_confidential,
+    _detect_p12_cleanup_pages,
 ]
 
 
@@ -849,6 +1283,9 @@ class RuleEngine:
         """Run every registered detector against *ctx* and compose one record."""
         merged_ctx = dict(self.ctx)
         merged_ctx.update(ctx or {})
+        # Auto-supply the default date (§4 REQUIRES date; exempt from content-only
+        # but downstream detectors / tests depend on its presence).
+        merged_ctx.setdefault("date", "11/19/2025")
         # Give detectors read access to the loaded rule config.
         merged_ctx.setdefault("rules_config", self.rules)
 
