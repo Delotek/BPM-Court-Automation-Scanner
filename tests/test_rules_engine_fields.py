@@ -21,7 +21,18 @@ from bpm_court_autoscan.include_exclude_process.rules_engine import (
 
 
 def _engine(ctx: dict) -> dict:
-    return RuleEngine(load_rules(), ctx=ctx).evaluate()
+    base = {
+        "page1_text": "",
+        "filename": "",
+        "jurisdiction": None,
+        "date": "11/19/2025",
+        "docket": "2024-13468",
+        "court": "Supreme Court of the State of New York",
+        "parties": "Doe v. Roe",
+        "title": "APPELLANT'S BRIEF",
+        "page_texts": None,
+    }
+    return RuleEngine(load_rules(), ctx=base | ctx).evaluate()
 
 
 def test_f1_docket_in_body_not_stamp():

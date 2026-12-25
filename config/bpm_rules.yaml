@@ -43,13 +43,13 @@ rules:
     decision: INCLUDE
     reason: "appellant brief (incl. pro se)"
     patterns:
-      - "appellant\\s+brief"
+      - "appellant(?:'s)?\\s+brief"
       - "pro se"
   - id: J2_BRIEF_APPELLEE
     section: 2
     decision: INCLUDE
     reason: "appellee brief"
-    patterns: ["appellee\\s+brief", "respondent\\s+brief"]
+    patterns: ["appellee(?:'s)?\\s+brief", "respondent(?:'s)?\\s+brief"]
   - id: J2_BRIEF_REPLY
     section: 2
     decision: INCLUDE
