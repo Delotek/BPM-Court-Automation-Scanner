@@ -1,0 +1,1344 @@
+/* ------------------------------
+ * -- Main Global Styling -------
+ * ------------------------------ */
+
+.\_pendo-guide\_ {
+  /* -- Overarching settings for all guides -- */
+}
+
+.\_pendo-guide-container\_ {
+  /* -- Guide border, shadow, background, etc. -- */
+}
+
+.\_pendo-guide-container\_ .\_pendo-guide-content\_ {
+  /* -- Content area -- use for font attributes, padding, etc. */
+}
+
+
+/* ------------------------------
+ * -- Lightbox Specific Styling -
+ * ------------------------------ */
+
+.\_pendo-guide-lb\_ {
+  /* -- Overarching settings for Lightbox -- */
+}
+
+.\_pendo-guide-lb\_ .\_pendo-guide-container\_ {
+  /* -- Guide border, shadow, background, etc. -- */
+}
+
+.\_pendo-guide-lb\_ .\_pendo-guide-container\_ .\_pendo-guide-content\_ {
+  /* -- Content area -- use for font attributes, padding, etc. */
+}
+
+.\_pendo-backdrop\_ {
+  /* The backdrop displayed behind lightboxes */
+}
+
+
+/* ------------------------------
+ * -- Tooltip Specific Styling --
+ * ------------------------------ */
+
+.\_pendo-guide-tt\_ {
+  /* Overarching settings for tooltip */
+}
+
+.\_pendo-guide-tt\_ .\_pendo-guide-container\_ {
+  /* -- Guide border, shadow, background, etc. -- */
+}
+
+.\_pendo-guide-tt\_ .\_pendo-guide-container\_ .\_pendo-guide-content\_ {
+  /* -- Content area -- use for font attributes, padding, etc. */
+}
+
+/* -- Pointer on the edge of the tooltip -- */
+.\_pendo-guide-arrow\_ {
+}
+
+.\_pendo-guide-arrow-top\_ {
+}
+
+.\_pendo-guide-arrow-left\_ {
+}
+
+.\_pendo-guide-arrow-right\_ {
+}
+
+.\_pendo-guide-arrow-bottom\_ {
+}
+
+.\_pendo-guide-arrow-border-top\_ {
+}
+
+.\_pendo-guide-arrow-border-left\_ {
+}
+
+.\_pendo-guide-arrow-border-right\_ {
+}
+
+.\_pendo-guide-arrow-border-bottom\_ {
+}
+
+
+/* ------------------------------
+ * -- Mobile Lightbox Styling ---
+ * ------------------------------ */
+
+.\_pendo-guide-mobile-lb\_ {
+  /* Overarching settings for Mobile Lightbox */
+}
+
+.\_pendo-guide-mobile-lb\_ .\_pendo-guide-container\_ {
+  /* -- Guide border, shadow, background, etc. -- */
+}
+
+.\_pendo-guide-mobile-lb\_ .\_pendo-guide-container\_ .\_pendo-guide-content\_ {
+  /* -- Content area -- use for font attributes, padding, etc. */
+}
+
+/* ------------------------------
+ * -- Mobile Tooltip Styling ---
+ * ------------------------------ */
+ .\_pendo-guide-mobile-tt\_ {
+  /* Overarching settings for mobile tooltip */
+}
+
+.\_pendo-guide-mobile-tt\_ .\_pendo-guide-container\_ {
+  /* -- Guide border, shadow, background, etc. -- */
+}
+
+.\_pendo-guide-mobile-tt\_ .\_pendo-guide-container\_ .\_pendo-guide-content\_ {
+  /* -- Content area -- use for font attributes, padding, etc. */
+}
+
+
+/* ------------------------------
+ * -- Launcher Styling ----------
+ * ------------------------------ */
+
+.\_pendo-launcher\_ {
+  /* Overarching settings for Launcher */
+}
+
+.\_pendo-launcher\_ .\_pendo-guide-container\_ {
+  /* -- Launcher border, shadow, background, etc. -- */
+  /* -- (uses tooltip styles by default) -- */
+}
+
+.\_pendo-launcher\_ .\_pendo-launcher-content\_ {
+  /* -- Content area -- use for font attributes, padding, etc. */
+}
+
+.\_pendo-launcher\_ .\_pendo-launcher-header\_ {
+  /* -- Launcher header area -- */
+}
+
+.\_pendo-launcher\_ .\_pendo-launcher-header\_ img {
+  /* -- Launcher header area image styles -- */
+}
+
+.\_pendo-launcher\_ .\_pendo-launcher-header\_ .\_pendo-launcher-title\_ {
+  /* -- Launcher header area text styles -- */
+}
+
+.\_pendo-launcher\_ .\_pendo-launcher-header\_ .\_pendo-launcher-search-box\_ {
+  /* -- Launcher search area (if enabled) -- */
+}
+
+.\_pendo-launcher\_ .\_pendo-launcher-header\_ .\_pendo-launcher-search-box\_ input[type='text'] {
+  /* -- Launcher search area text box -- */
+}
+
+.\_pendo-launcher\_ .\_pendo-launcher-guide-listing\_ {
+  /* -- Launcher guide listing area -- */
+}
+
+.\_pendo-launcher\_ .\_pendo-launcher-guide-listing\_ .\_pendo-launcher-item\_ {
+  /* -- An individual item in the launcher guide listing -- */
+}
+
+.\_pendo-launcher\_ .\_pendo-launcher-footer\_ {
+  /* -- Launcher footer area -- */
+}
+
+.\_pendo-launcher-badge\_ {
+  /* -- Styles for the launcher badge -- */
+}
+
+/* -- Styles for launcher badge orientations -- */
+.\_pendo-launcher-badge-bottom-right\_ {
+}
+
+.\_pendo-launcher-badge-bottom-left\_ {
+}
+
+.\_pendo-launcher-badge-top-right\_ {
+}
+
+.\_pendo-launcher-badge-top-left\_ {
+}
+
+/* -- Styles for launcher orientations -- */
+.\_pendo-launcher-bottom-right\_ {
+}
+
+.\_pendo-launcher-bottom-left\_ {
+}
+
+.\_pendo-launcher-top-right\_ {
+}
+
+.\_pendo-launcher-top-left\_ {
+}
+
+/* ------------------------------
+ * -- Poll Styling --------------
+ * ------------------------------ */
+ 
+.\_pendo-guide-container\_ .\_pendo-poll\_ {
+ /* -- Poll container -- */
+}
+
+.\_pendo-guide-container\_ .\_pendo-poll-question\_ {
+ /* -- Question and answer container (everything but the submit button) -- */
+}
+
+.\_pendo-guide-container\_ .\_pendo-poll-question-prompt\_ {
+ /* -- Question text -- */
+}
+
+.\_pendo-guide-container\_ .\_pendo-poll-question\_ label {
+ /* -- Number Scale Poll positioning and styles for radio button text and inputs -- */
+}
+
+.\_pendo-guide-container\_ .\_pendo-poll-question\_ select {
+ /* -- Dropdown styling -- */
+}
+
+.\_pendo-guide-container\_ .\_pendo-poll-question\_ .\_pendo-poll-npsrating-choices\_ {
+ /* -- NPS Poll ratings container -- */
+}
+
+.\_pendo-guide-container\_ .\_pendo-poll-question\_ .\_pendo-poll-npsrating-choices\_ label {
+ /* -- NPS Poll individual rating - the number scale items -- */
+}
+
+.\_pendo-guide-container\_ .\_pendo-poll-question\_ .\_pendo-poll-npsrating-choices\_ label span {
+  /* -- NPS Poll individual rating - accompanying text for number scale items -- */
+}
+
+.\_pendo-guide-container\_ .\_pendo-poll-npsreason\_ {
+ /* -- NPS Poll optional user-provided explanation container -- */
+}
+
+.\_pendo-guide-container\_ .\_pendo-poll-npsreason\_ .\_pendo-poll-question-prompt\_ {
+ /* -- NPS Poll optional user-provided explanation text -- */
+}
+
+.\_pendo-guide-container\_ .\_pendo-poll-question\_ button {
+  /* -- Yes/No Poll buttons styles -- */
+}
+
+.\_pendo-guide-container\_ .\_pendo-poll-submit\_ {
+ /* -- Submit button styles -- */
+}
+
+.\_pendo-guide-container\_ .\_pendo-poll-message\_ {
+ /* -- "Success message" styles -- */
+}
+
+
+/* ------------------------------
+ * -- Additional Global Styling -
+ * ------------------------------ */
+
+.\_pendo-close-guide\_ {
+  /* -- The dismiss guide button displayed in the corner of every guide -- */
+}
+
+.\_pendo-badge\_ {
+  /* -- Styles for badges -- */
+}
+
+
+/* ------------------------------
+ * -- Your Custom Classes/IDs ---
+ * ------------------------------ */
+/* ==========================================================================
+   PROTÉGÉ PENDO RESOURCE CENTRE — GLOBAL CSS  (v3 — verified against live DOM)
+   Source: Figma "Protégé Pendo Help Centre" + actual rendered HTML captured
+   from the live Home View (2026-07-20).
+
+   WHAT CHANGED FROM THE PREVIOUS VERSION
+   The live DOM revealed several of my earlier selectors targeted classes
+   that don't exist in this Pendo instance (e.g. a bare ".\_pendo-resource-center"
+   container class — the real one is "#pendo-resource-center-container" /
+   ".\_pendo-resource-center-global-container"). Those inert rules are removed.
+   Everything below is now scoped to classes confirmed present in the DOM
+   dump, with [VERIFY] only on the sub-module views (Support resources,
+   What's New, Contact us, In-product guidance search) that weren't in the
+   captured markup — those are likely guide-content images/text rather than
+   things CSS needs to touch, since they already visually match Figma.
+
+   BADGE — FULL 4-STATE PURE-CSS IMPLEMENTATION
+   An earlier attempt at this (hiding the image, drawing the circle+"?"
+   in CSS) was reverted in favor of invert(), which only ever matched
+   one of Figma's four states. Re-attempted with everything learned
+   since: confirmed dark-mode selector, hardcoded values instead of
+   var() (which doesn't reliably resolve here), and the [aria-label]
+   specificity boost confirmed via DevTools. See section 2 for the
+   actual four confirmed color pairs.
+
+   CSS VARIABLES — HARDENED TO LITERAL VALUES
+   Two separate issues (the Back button's text color, then the close
+   button's background) were fixed simply by replacing var(--prc-*)
+   references with the literal hex/rgba values, with no other change.
+   That's not a coincidence worth ignoring — something about how this
+   CSS gets loaded/processed doesn't reliably resolve custom properties
+   defined in this file's own :root block. Every var(--prc-*) usage has
+   been replaced with literal values throughout. The :root block above
+   is left in place as a readable reference for what each token means
+   and where its value came from, but nothing in the rules below
+   actually depends on it resolving anymore.
+
+   REFERENCE IMPLEMENTATION — NEW AUTHORITATIVE SOURCE
+   A complete, working static HTML/CSS prototype ("Protégé\_Help\_Center\_
+   Pendo.html") was provided, with exact SVG icons, colors, and spacing
+   for every view — a more complete and precise source than the earlier
+   Figma redlines/screenshots, which were pieced together incrementally.
+   Several values were corrected against it (close button icon color,
+   list item padding/gap, badge icon shape, back-button arrow shape,
+   search input styling, announcement card background/radius, and a
+   previously-unknown "first card highlighted, rest muted" text
+   pattern). Hover state and the trailing chevron icon are now also
+   reinstated using this reference's exact values — both had been
+   deliberately left out in the previous pass since they reversed
+   earlier explicit decisions (hover removed by request, chevron
+   reverted to Pendo's native default by request); both are back in
+   now on your instruction, using the reference's precise specs rather
+   than the earlier guessed/hand-drawn versions that caused problems.
+
+   DARK MODE — [CONFIRMED] TRIGGER SELECTOR
+   body[data-ln-theme="dark"] is confirmed active in dark mode via a
+   computed-styles capture (body.dark-mode also matches simultaneously,
+   but the attribute selector is used throughout this file as the more
+   deliberate, specific hook). Panel border and close button dark-mode
+   rules are wired up and live using this selector.
+
+   SCOPE / ISOLATION
+   Every rule is nested under #pendo-resource-center-container or the
+   badge-specific classes. Nothing here touches the classic
+   .\_pendo-guide\_ / .\_pendo-guide-container\_ / .\_pendo-launcher\_ family.
+
+   HOW TO USE
+   This exact seam has broken your stylesheet twice now (a missing comment-closing marker
+   merging this file's header comment into your old stub's last comment,
+   which appears to make Pendo reject the whole paste rather than just
+   ignore the malformed comment). To remove that failure mode: paste
+   THIS file FIRST in the Custom CSS box, then paste your original
+   stylesheet (the one starting "-- Main Global Styling --") right after
+   it. Order doesn't affect behavior — everything here uses !important
+   and targets classes your original stub never touches — but it puts a
+   well-formed comment block at the boundary instead of two blocks that
+   are easy to accidentally merge. Apply changes, then hard-refresh
+   before checking.
+
+   LNDS ALIGNMENT PASS (October 2026)
+   Icons switched to the LNDS set (Material Symbols Outlined, 24px optical
+   size, weight 400, confirmed by matching Protégé's own <ln-icon> paths):
+   badge "help", row "chevron\_right", Back "arrow\_back", and the close
+   button's text "×" replaced with "close". In-product guidance search
+   field aligned to Protégé's live LNDS search (40px, Lato 14px/500,
+   dark-mode navy). Previous version saved as
+   pendo-resource-center-global-pre-lnds-backup.css.
+
+   CONFIDENCE KEY
+   [CONFIRMED] — class/value verified against the captured live DOM.
+   [VERIFY]    — not in the captured markup; likely correct based on
+                 Pendo's naming pattern, but confirm via Inspect on that
+                 specific sub-view before relying on it.
+   ========================================================================== */
+
+
+/* ---------------------------------------------------------------------
+   1. DESIGN TOKENS
+   --------------------------------------------------------------------- */
+:root {
+  --prc-text-primary:     #00172e; /* [CONFIRMED] matches live title/subtitle color exactly */
+  --prc-surface-default:  #ffffff; /* [CONFIRMED] */
+  --prc-surface-subdued:  #e5ebf0;
+  --prc-border-light:     #e5ebf0; /* [VERIFY] inferred, not separately redlined — see section 3 */
+  --prc-border-dark:      #2e4266; /* [CONFIRMED] Figma dark-theme redline stroke color */
+  --prc-accent-red:       #d0103a; /* Figma's accent; live default is blue rgb(0,110,187) */
+  --prc-link:             #006ebb; /* [CONFIRMED] live color of .\_pendo-text-link (Read more, Start Live Chat) */
+  --prc-dismiss-icon:     #b0bec5; /* [CONFIRMED] live "x" color, rgb(176,190,197) */
+  --prc-dismiss-bg:       rgba(176, 190, 197, 0.24); /* [CONFIRMED] --ln-dashboard-close-button-bg */
+  --prc-dismiss-bg-hover: rgba(176, 190, 197, 0.48); /* [CONFIRMED] --ln-dashboard-close-button-bg-hover */
+  --prc-dismiss-icon-dark: #cfd8dc; /* [CONFIRMED] Figma dark-theme redline icon fill */
+  --prc-dismiss-bg-dark:  rgba(207, 216, 220, 0.24); /* [CONFIRMED] Figma dark-theme redline, same 24% opacity pattern as light */
+  --prc-dismiss-bg-dark-hover: rgba(207, 216, 220, 0.48); /* [VERIFY] not separately redlined; mirrors light theme's doubled hover opacity */
+  --prc-font-family:      'Lato', -apple-system, BlinkMacSystemFont, sans-serif; /* already applied live */
+
+  --prc-shadow-level-2:
+    0px 2px 4px 0px rgba(0, 23, 46, 0.12),
+    0px 1px 4px 0px rgba(0, 23, 46, 0.08),
+    0px 1px 6px 0px rgba(0, 23, 46, 0.04);
+}
+
+
+/* ---------------------------------------------------------------------
+   2. LAUNCHER BADGE
+   [CONFIRMED] button: #\_pendo-badge\_<id>.\_pendo-resource-center-badge-container
+   [CONFIRMED] image:  img.\_pendo-resource-center-badge-image (currently 56x56)
+   [CONFIRMED] open state adds a ".triggered" class to the button.
+
+   Re-attempting the full 4-state pure-CSS badge (retired a few rounds
+   back in favor of invert(), which only ever matched one of Figma's
+   four states). Since then: the dark-mode selector is confirmed
+   (body[data-ln-theme="dark"]), CSS variables have been shown to not
+   reliably resolve in this context (everything below is a literal
+   value, no var()), and the [aria-label] specificity boost is confirmed
+   working via an actual DevTools capture. Worth trying properly now
+   with all three lessons applied instead of settling for a 1-of-4
+   approximation.
+
+   Confirmed values (Figma component screenshots + earlier redlines,
+   cross-checked and consistent):
+     Light + closed:  bg #E5EBF0 / icon #00172E
+     Light + open:    bg #00172E / icon #FAFBFC
+     Dark  + closed:  bg #132A43 / icon #FAFBFC
+     Dark  + open:    bg #FFFFFF / icon #00172E
+
+   BUG FOUND & FIXED (July 2026) — [aria-label="Open Resource Center"]
+   was an EXACT match, and was wrongly assumed stable. Live DevTools
+   capture on a page with unread notifications showed the real
+   aria-label as "Open Resource Center, {UNSEEN\_COUNT} new
+   notifications" — Pendo appends an unread-count suffix dynamically,
+   so the exact-match selector silently failed to match at all on any
+   instance with a nonzero unread count, dropping every rule below
+   (closed/open/dark-mode, all of it) out of the cascade with no
+   specificity fight involved — it just never matched. Every occurrence
+   changed from [aria-label="..."] to [aria-label^="..."] (starts-with)
+   so the suffix can't break the match. The BUG is confirmed via the
+   live DevTools capture above; the FIX itself has not yet been
+   re-confirmed live — check the Styles pane again on both an
+   unread-notifications instance and a zero-unread instance once this
+   is repasted into Pendo.
+   --------------------------------------------------------------------- */
+.\_pendo-resource-center-badge-container[aria-label^="Open Resource Center"] {
+  width: 48px !important;
+  height: 48px !important;
+  border-radius: 50% !important;
+  background-color: #e5ebf0 !important;
+  box-shadow: 0px 2px 4px 0px rgba(0, 23, 46, 0.12), 0px 1px 4px 0px rgba(0, 23, 46, 0.08), 0px 1px 6px 0px rgba(0, 23, 46, 0.04) !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  transition: background-color 0.15s ease;
+}
+
+/* Hide the static image — its color can't be targeted, only inverted or
+   left as-is, neither of which reproduces all four states */
+.\_pendo-resource-center-badge-container[aria-label^="Open Resource Center"] .\_pendo-resource-center-badge-image {
+  display: none !important;
+}
+
+/* Draw the exact help-circle icon from the reference implementation
+   (a filled path, not stroke-based like the earlier hand-drawn
+   approximation) using CSS mask, so it can be recolored per state via
+   background-color the same way the earlier version worked. */
+.\_pendo-resource-center-badge-container[aria-label^="Open Resource Center"]::after {
+  content: '' !important;
+  display: block !important;
+  width: 24px !important;
+  height: 24px !important;
+  background-color: #00172e !important;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='black'%3E%3Cpath d='M478-240q21 0 35.5-14.5T528-290q0-21-14.5-35.5T478-340q-21 0-35.5 14.5T428-290q0 21 14.5 35.5T478-240Zm-36-154h74q0-33 7.5-52t42.5-52q26-26 41-49.5t15-56.5q0-56-41-86t-97-30q-57 0-92.5 30T342-618l66 26q5-18 22.5-39t53.5-21q32 0 48 17.5t16 38.5q0 20-12 37.5T506-526q-44 39-54 59t-10 73Zm38 314q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Zm0-320Z'/%3E%3C/svg%3E") !important;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='black'%3E%3Cpath d='M478-240q21 0 35.5-14.5T528-290q0-21-14.5-35.5T478-340q-21 0-35.5 14.5T428-290q0 21 14.5 35.5T478-240Zm-36-154h74q0-33 7.5-52t42.5-52q26-26 41-49.5t15-56.5q0-56-41-86t-97-30q-57 0-92.5 30T342-618l66 26q5-18 22.5-39t53.5-21q32 0 48 17.5t16 38.5q0 20-12 37.5T506-526q-44 39-54 59t-10 73Zm38 314q-83 0-156-31.5T197-197q-54-54-85.5-127T80-480q0-83 31.5-156T197-763q54-54 127-85.5T480-880q83 0 156 31.5T763-763q54 54 85.5 127T880-480q0 83-31.5 156T763-197q-54 54-127 85.5T480-80Zm0-80q134 0 227-93t93-227q0-134-93-227t-227-93q-134 0-227 93t-93 227q0 134 93 227t227 93Zm0-320Z'/%3E%3C/svg%3E") !important;
+  -webkit-mask-size: contain !important;
+  mask-size: contain !important;
+  -webkit-mask-repeat: no-repeat !important;
+  mask-repeat: no-repeat !important;
+  -webkit-mask-position: center !important;
+  mask-position: center !important;
+}
+
+/* Open state — [CONFIRMED] class ".triggered" toggles on the button */
+.\_pendo-resource-center-badge-container[aria-label^="Open Resource Center"].triggered {
+  background-color: #00172e !important;
+}
+.\_pendo-resource-center-badge-container[aria-label^="Open Resource Center"].triggered::after {
+  background-color: #fafbfc !important;
+}
+
+/* Dark mode — [CONFIRMED] selector, closed state */
+body[data-ln-theme="dark"] .\_pendo-resource-center-badge-container[aria-label^="Open Resource Center"] {
+  background-color: #132a43 !important;
+}
+body[data-ln-theme="dark"] .\_pendo-resource-center-badge-container[aria-label^="Open Resource Center"]::after {
+  background-color: #fafbfc !important;
+}
+/* Dark mode — open state (inverts to white/navy, distinct from light's navy/white-text) */
+body[data-ln-theme="dark"] .\_pendo-resource-center-badge-container[aria-label^="Open Resource Center"].triggered {
+  background-color: #ffffff !important;
+}
+body[data-ln-theme="dark"] .\_pendo-resource-center-badge-container[aria-label^="Open Resource Center"].triggered::after {
+  background-color: #00172e !important;
+}
+
+
+/* ---------------------------------------------------------------------
+   3. PANEL CONTAINER
+   [CONFIRMED] #pendo-resource-center-container
+   Live values: border-radius 3px, box-shadow "0 0 20px rgba(136,136,136,1)"
+   (single, flat) — Figma wants 4px radius and a 3-layer shadow. Radius
+   is being kept at Figma's redlined 4px, not increased — what looks
+   like a bigger radius in reference screenshots is most likely just
+   the capture's zoom level, not an actual spec change.
+
+   Border and shadow — [CONFIRMED] exactly, via component spec node
+   16:2921. Figma's default (light) container spec shows a 2px border
+   that's fully TRANSPARENT (rgba(229,235,240,0)) — no visible border
+   at all in light mode. A visible 1px light-grey border had been added
+   here previously (reasonably, based on the dark-mode redline's real
+   stroke) but incorrectly carried into light mode too. Stacked with
+   the full shadow, that's very likely what read as "too heavy" a few
+   rounds back — the fix then was to flatten the shadow, which was
+   solving the wrong problem. Shadow is restored to the exact 3-layer
+   spec (confirmed matching what was originally used, before that
+   simplification): 0/2/4 @12%, 0/1/4 @8%, 0/1/6 @4%, all in #00172E.
+   --------------------------------------------------------------------- */
+/* UPDATED: radius 4px -> 8px to match Protégé's new side navigation
+   (measured from a live screenshot of the dark-mode sidebar: ~8px
+   corners with a 2px #2E4266-style border, the same pattern as this
+   panel's dark-mode border). Overrides the earlier 4px Figma redline. */
+#pendo-resource-center-container {
+  border-radius: 8px !important;
+  overflow: hidden !important; /* clip Pendo's inner background to the rounded corners */
+  border: 2px solid transparent !important;
+  box-shadow: 0px 2px 4px 0px rgba(0, 23, 46, 0.12), 0px 1px 4px 0px rgba(0, 23, 46, 0.08), 0px 1px 6px 0px rgba(0, 23, 46, 0.04) !important;
+}
+
+/* Dark mode — [CONFIRMED] via computed-styles capture: body[data-ln-theme=dark]
+   is confirmed active in dark mode (body.dark-mode also matches
+   simultaneously, but the attribute selector is the more specific,
+   deliberate hook and is used throughout this file).
+
+   Background: Pendo's own native dark theme already applies something
+   close (#0D1F29, confirmed from an earlier live DOM capture) without
+   any CSS from this file — but Figma's redline specifies #00172E
+   exactly. Forcing it here to match the design precisely rather than
+   relying on Pendo's close-but-not-identical native value. */
+body[data-ln-theme="dark"] #pendo-resource-center-container {
+  background-color: #00172e !important;
+  border-color: #2e4266 !important;
+}
+
+
+/* ---------------------------------------------------------------------
+   4. VIEW TITLES (all module types)
+   [CONFIRMED] container id "#pendo-resource-center-module-title-container"
+   is reused across EVERY module type (Home, GuideList, Announcements,
+   Sandbox) — confirmed by comparing 4 separate live captures. That makes
+   it safe to fix title alignment once, universally, instead of chasing
+   a different class per module (some, like AnnouncementsModule, don't
+   even have a distinguishing class on their h2 at all).
+
+   The gap: live h2 has 36px left padding; the list content below only
+   gets 16px — a 20px offset baked into Pendo's markup, not something
+   I introduced. Pulling it to 16px aligns title with content.
+   --------------------------------------------------------------------- */
+#pendo-resource-center-container #pendo-resource-center-module-title-container > h2 {
+  padding: 24px 16px !important;
+  order: 1 !important;
+  color: #00172e !important;
+}
+/* BUG FOUND & FIXED: same root cause as the row-text fix above — this
+   title had no color rule at all in this file, in either theme. It
+   was relying entirely on Pendo's own builder-level dark-mode swap to
+   look right, which is no longer running now that toggle is off. */
+body[data-ln-theme="dark"] #pendo-resource-center-container #pendo-resource-center-module-title-container > h2 {
+  color: #fafbfc !important;
+}
+
+/* The title container has text-align:center set on it in the live DOM
+   (the h2 itself overrides this for its own text, which is why titles
+   were never affected) — but the Back button, now that it's in-flow
+   instead of absolutely positioned, is inline-level content and gets
+   centered by that same rule. This is why it moved to the middle
+   instead of sitting at the left edge.
+
+   Also: the button comes BEFORE the h2 in DOM order, so simply making
+   it in-flow content put "Back" above the title, not below it as
+   intended. Flexbox order fixes the visual sequence without touching
+   markup — title first, Back second, while the close button (still
+   absolutely positioned) is unaffected since absolute children are
+   removed from flex flow entirely. */
+#pendo-resource-center-container #pendo-resource-center-module-title-container {
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: flex-start !important;
+  text-align: left !important;
+  gap: 8px !important; /* [CONFIRMED] Figma's Container spec: gap var(--spacer-3, 8px) between the header row and the Back link */
+}
+
+/* Home View specifically: Figma's header (node 16:2921) is title + close
+   button as a flex row with items-center — they should share a vertical
+   center.
+
+   TWO real bugs found and fixed here on the second attempt:
+   1) The flex-row override below was missing the #pendo-resource-center-container
+      ancestor ID, so it had only 1 ID vs. the base rule's 2 — same
+      specificity mistake made and fixed elsewhere in this file, made
+      again here. Confirmed via computed styles showing flex-direction
+      still "column" despite this rule supposedly setting "row".
+   2) The close button's position CANNOT be changed from absolute —
+      confirmed via live inline style showing "position: absolute
+      !important" baked directly into the element by Pendo. An inline
+      !important beats an external stylesheet's !important for that
+      property, full stop; no amount of specificity fixes it. Reverted
+      to what's actually achievable: top/right have NO !important
+      inline, so those remain overridable. Using real numbers (title
+      box height confirmed 70.39px, close button height 20px) instead
+      of a guess: center of a 70.39px-tall box is ~35.2px; centering a
+      20px button within that means top ≈ 25px, not the native 6px. */
+#pendo-resource-center-container [data-layout="HomeViewModule"] #pendo-resource-center-module-title-container {
+  flex-direction: row !important;
+  align-items: center !important;
+  gap: 24px !important; /* [CONFIRMED] Figma spacer-6, header gap between title and dismiss button */
+}
+#pendo-resource-center-container [data-layout="HomeViewModule"] #pendo-resource-center-module-title-container > h2 {
+  flex: 1 1 0 !important;
+}
+#pendo-resource-center-container [data-layout="HomeViewModule"] .\_pendo-close-guide.\_pendo-resource-center-close-button[aria-label="Close"] {
+  top: 25px !important;
+  right: 15px !important;
+}
+
+/* Sub-views that get a repositioned "< Back" button above the title
+   (see section 6b) need less top AND bottom padding on the title
+   itself now that the 8px gap above is doing the spacing job — without
+   this, the title's own 24px bottom padding would stack on top of the
+   gap and create a much bigger space than Figma's 8px. Scoped by
+   data-layout on each view's outer wrapper, confirmed present on all
+   three sub-view types.
+
+   FIX: this previously used only 1 ID selector (the outer wrapper's
+   attribute doesn't count as an ID), while the base rule above uses 2
+   IDs (#pendo-resource-center-container plus the title container's own
+   id). Two IDs always beats one, regardless of !important on both
+   sides — so this override was never actually winning. Adding the
+   missing #pendo-resource-center-container ancestor brings it to 2 IDs
+   too, matching the base rule's specificity floor. */
+/* UPDATED by request: sub-view titles should match Home View's top
+   padding (24px) rather than the reduced 8px used previously — that
+   8px value came from an earlier design decision (spacing job handed
+   to the back-link's own gap instead), now reversed. Bottom padding
+   stays 0 — that part of the earlier reasoning (avoiding double
+   spacing with the gap below) still applies. */
+#pendo-resource-center-container [data-layout="GuideListModule"] #pendo-resource-center-module-title-container > h2,
+#pendo-resource-center-container [data-layout="AnnouncementsModule"] #pendo-resource-center-module-title-container > h2 {
+  padding-top: 24px !important;
+  padding-bottom: 0 !important;
+}
+
+/* Same update, structural version covering Sandbox — see note above. */
+#pendo-resource-center-container #pendo-resource-center-module-title-container:has(.\_pendo-resource-center-left-caret) > h2 {
+  padding-top: 24px !important;
+  padding-bottom: 0 !important;
+}
+
+/* Requested: 24px of space between the Back link and whatever follows
+   it (search bar in GuideListModule, scroll-container in Announcements/
+   Sandbox) — previously there was no margin here at all, so content
+   sat flush against the Back link with only its own internal padding
+   for separation. Setting margin-bottom on the title-container itself
+   (scoped to :has(caret), same specificity technique as the rule
+   above) pushes the very next sibling down by exactly 24px regardless
+   of which module type follows. */
+#pendo-resource-center-container #pendo-resource-center-module-title-container:has(.\_pendo-resource-center-left-caret) {
+  margin-bottom: 24px !important;
+}
+/* BUG FOUND & FIXED: the 24px above was stacking with native top-
+   spacing some modules already carry on their own content wrapper —
+   confirmed visually in Announcements (What's New), where the gap
+   came out much larger than 24px, while GuideListModule looked
+   correct (it apparently has no native top-spacing there to begin
+   with). Rather than special-case each module, zero out whatever
+   margin-top the very next sibling brings with it — this makes our
+   24px the ONLY spacing in play everywhere, regardless of what a
+   given module's own native styling adds. */
+#pendo-resource-center-container #pendo-resource-center-module-title-container:has(.\_pendo-resource-center-left-caret) + * {
+  margin-top: 0 !important;
+}
+
+
+/* ---------------------------------------------------------------------
+   5. CLOSE ("x") BUTTON
+   [CONFIRMED] classes: .\_pendo-close-guide.\_pendo-resource-center-close-button
+   Background confirmed twice now: LN design-system token
+   (--ln-dashboard-close-button-bg: rgba(176,190,197,.24)) AND the
+   reference HTML implementation (.dismiss\__circle background) agree
+   exactly. Icon color corrected AGAIN: earlier had #B0BEC5 (inferred
+   from the live DOM's rendered "x" color), but the reference HTML's
+   .icon-close path is explicitly #455A64 — a real authored value from
+   a definitive implementation, taken as more authoritative than an
+   inferred live-DOM color. Dark theme keeps the earlier Figma
+   redline value (#CFD8DC) since the reference HTML is light-mode only
+   and doesn't cover dark at all.
+   --------------------------------------------------------------------- */
+#pendo-resource-center-container .\_pendo-close-guide.\_pendo-resource-center-close-button[aria-label="Close"] {
+  all: unset !important;
+  width: 20px !important;
+  height: 20px !important;
+  border-radius: 50% !important;
+  background-color: rgba(176, 190, 197, 0.24) !important;
+  font-size: 16px !important;
+  line-height: 20px !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  color: #455a64 !important;
+  position: absolute !important;
+  right: 15px !important;
+  top: 6px !important;
+  z-index: 20 !important;
+  cursor: pointer !important;
+  font-size: 0 !important; /* hides Pendo's text "×"; the LNDS icon is drawn below */
+}
+/* LNDS ALIGNMENT: Pendo renders this button's "x" as a text character,
+   which varies by font. Replaced with the LNDS close icon (Material
+   Symbols Outlined "close", 24px optical size, weight 400 - the set
+   confirmed from Protégé's own <ln-icon> markup), drawn as a mask so it
+   takes the same light/dark colors the text glyph used. */
+#pendo-resource-center-container .\_pendo-close-guide.\_pendo-resource-center-close-button[aria-label="Close"]::before {
+  all: unset !important;
+  content: '' !important;
+  display: block !important;
+  width: 14px !important;
+  height: 14px !important;
+  background-color: #455a64 !important;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='black'%3E%3Cpath d='m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z'/%3E%3C/svg%3E") !important;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='black'%3E%3Cpath d='m256-200-56-56 224-224-224-224 56-56 224 224 224-224 56 56-224 224 224 224-56 56-224-224-224 224Z'/%3E%3C/svg%3E") !important;
+  -webkit-mask-size: contain !important;
+  mask-size: contain !important;
+  -webkit-mask-repeat: no-repeat !important;
+  mask-repeat: no-repeat !important;
+  -webkit-mask-position: center !important;
+  mask-position: center !important;
+}
+#pendo-resource-center-container .\_pendo-close-guide.\_pendo-resource-center-close-button[aria-label="Close"]:hover {
+  background-color: rgba(176, 190, 197, 0.48) !important;
+}
+
+/* Dark mode — [CONFIRMED] selector body[data-ln-theme=dark], same as
+   panel border above. */
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-close-guide.\_pendo-resource-center-close-button[aria-label="Close"] {
+  background-color: rgba(207, 216, 220, 0.24) !important;
+  color: #cfd8dc !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-close-guide.\_pendo-resource-center-close-button[aria-label="Close"]::before {
+  background-color: #cfd8dc !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-close-guide.\_pendo-resource-center-close-button[aria-label="Close"]:hover {
+  background-color: rgba(207, 216, 220, 0.48) !important;
+}
+
+
+/* ---------------------------------------------------------------------
+   6. HOME VIEW LIST ITEMS
+   [CONFIRMED] li.\_pendo-text-list-item.\_pendo-resource-center-module-list-item
+   Padding CORRECTED against the reference HTML implementation:
+   .list-item is padding:12px 8px (not the 16px/0 previously used —
+   that earlier value matched Pendo's own native default, but the
+   reference implementation specifies something different). Also adds
+   the reference's confirmed .items-slot gap:8px between rows. Pendo's
+   <ol>/<li> structure isn't flex (confirmed via computed styles), so
+   there's no `gap` property to set on the container — margin-bottom
+   on each item except the last approximates the same effect.
+   --------------------------------------------------------------------- */
+#pendo-resource-center-container .\_pendo-resource-center-module-list-item {
+  border-radius: 4px !important;
+  padding: 12px 8px !important;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+#pendo-resource-center-container .\_pendo-resource-center-module-list-item:not(:last-child) {
+  margin-bottom: 8px !important;
+}
+/* Hover — [CONFIRMED] exact value from the reference implementation
+   (.list-item:hover), reinstated now that there's a real spec rather
+   than the earlier guessed solid color that caused a light/dark
+   contrast bug. This is translucent (16% opacity), not a solid fill —
+   applied universally across both themes since the low opacity keeps
+   whatever's underneath (white panel or dark navy panel) dominant
+   either way, unlike the earlier solid-color version that specifically
+   broke dark-mode text contrast. Worth a visual check in dark mode
+   regardless, since that reasoning hasn't been verified against a
+   live dark-mode screenshot yet. */
+#pendo-resource-center-container .\_pendo-resource-center-module-list-item:hover {
+  background-color: rgba(176, 190, 197, 0.16) !important;
+}
+/* BUG FOUND & FIXED: this menu's rows never had their own text-color
+   rule at all — only background/hover was ever set here. As long as
+   Pendo's own builder-level "dark mode selector" was enabled on this
+   guide, Pendo silently supplied the correct light text color itself
+   via its internal building-block dark-mode swap, which masked the
+   gap. Once that builder toggle was turned off, that swap stopped
+   happening, and these rows fell back to their light-mode-authored
+   (dark) text color — invisible against the dark panel our CSS
+   still correctly darkens via body[data-ln-theme="dark"]. Same fix
+   already applied to the guidance list's rows (below), now applied
+   here too, so this menu no longer depends on Pendo's own builder
+   setting to be readable in dark mode. */
+#pendo-resource-center-container .\_pendo-resource-center-module-list-item .bb-text,
+#pendo-resource-center-container .\_pendo-resource-center-module-list-item .\_pendo-simple-text {
+  color: #00172e !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-resource-center-module-list-item .bb-text,
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-resource-center-module-list-item .\_pendo-simple-text {
+  color: #fafbfc !important;
+}
+
+/* Per-item unread bubble — [CONFIRMED] class, live color is blue; switching
+   to your accent red per the Figma redline */
+/* SUPERSEDES the earlier [CONFIRMED] red (#D0103A) decision above —
+   the newly-attached reference spec (content-slot.html) explicitly
+   redlines this exact badge (the "What's new" count pill, both in the
+   menu row and the detail-view header) as blue, with distinct light/
+   dark values, not a single red used everywhere. Following the new
+   spec since it was provided as the current source of truth; flagging
+   the reversal rather than silently dropping the earlier reasoning.
+   NOTE: this only controls the pill's background — the digit's own
+   text color is set inline by Pendo from the guide's own
+   "Notification Bubble" admin config (no stable class on that inner
+   node to target from here), so the text color/weight/font in the new
+   spec would need to be set in Pendo's admin UI, not this stylesheet. */
+#pendo-resource-center-container .\_pendo-home-view-bubble {
+  background-color: #c2e5ff !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-home-view-bubble {
+  background-color: #015391 !important;
+}
+/* BUG FOUND & FIXED: Pendo sets the count digit to white inline, which
+   nearly disappears on the pale #C2E5FF pill in light mode. The digit has
+   no class of its own, but it can be reached through the pill: set it (and
+   anything inside it) to LNDS's paired blue text, #014073 light /
+   #E0F2FF dark, bold Lato. Overrides Pendo's inline color because that
+   isn't marked !important. */
+#pendo-resource-center-container .\_pendo-home-view-bubble,
+#pendo-resource-center-container .\_pendo-home-view-bubble * {
+  color: #014073 !important;
+  font-family: 'Lato', -apple-system, BlinkMacSystemFont, sans-serif !important;
+  font-weight: 700 !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-home-view-bubble,
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-home-view-bubble * {
+  color: #e0f2ff !important;
+}
+
+/* Launcher badge notification bubble — the small count pill overlaid
+   on the round Resource Center trigger icon itself (bottom-right badge
+   in the corner of the page), distinct from the per-row bubble above.
+   Class names below are NOT yet DevTools-confirmed against this
+   project's live DOM — inferred from Pendo's own agent source, which
+   builds this element as .pendo-resource-center-badge-notification-bubble
+   (wrapper) containing .pendo-notification-bubble-unread-count (the
+   digit), both WITHOUT the underscore prefix used by most other Pendo
+   classes in this file. Worth a live inspect to confirm before relying
+   on this if it doesn't visibly take effect. */
+.pendo-resource-center-badge-notification-bubble {
+  background-color: #c2e5ff !important;
+}
+body[data-ln-theme="dark"] .pendo-resource-center-badge-notification-bubble {
+  background-color: #015391 !important;
+}
+.pendo-notification-bubble-unread-count {
+  color: #014073 !important;
+  font-family: 'Lato', -apple-system, BlinkMacSystemFont, sans-serif !important;
+  font-weight: 700 !important;
+}
+body[data-ln-theme="dark"] .pendo-notification-bubble-unread-count {
+  color: #e0f2ff !important;
+}
+
+/* Right caret (Home View rows) - REWRITTEN.
+   BUG FOUND & FIXED: the previous rule required the chain
+   ol.\_pendo-resource-center-home-list > li.\_pendo-resource-center-module-list-item
+   > button, which the live rows don't match - so it never applied, and the
+   solid black triangle seen in both themes was Pendo's own default arrow
+   (that's also why the dark-mode "filled arrow" persisted through every
+   color change). Now targets the arrow button directly (it carries an id
+   starting "pendo-right-caret-", confirmed live), suppresses Pendo's own
+   triangle on both pseudo-elements, and draws the same chevron as the
+   Support resources module: LNDS chevron\_right (Material Symbols Outlined,
+   24px optical size, weight 400), 16px, #455A64 light / #90A4AE dark. */
+#pendo-resource-center-container button.\_pendo-resource-center-right-caret[id^="pendo-right-caret"] {
+  all: unset !important;
+  position: absolute !important;
+  right: -8px !important;
+  top: 50% !important;
+  margin-top: -10px !important;
+  width: 20px !important;
+  height: 20px !important;
+  display: grid !important;
+  place-items: center !important;
+  z-index: 20 !important;
+  cursor: pointer !important;
+  border: 0 !important;
+  background: none !important;
+}
+#pendo-resource-center-container button.\_pendo-resource-center-right-caret[id^="pendo-right-caret"]::after {
+  content: none !important;
+  display: none !important;
+  border: 0 !important;
+}
+#pendo-resource-center-container button.\_pendo-resource-center-right-caret[id^="pendo-right-caret"]::before {
+  all: unset !important;
+  content: '' !important;
+  display: block !important;
+  width: 16px !important;
+  height: 16px !important;
+  border: 0 !important;
+  background-color: #455a64 !important;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='black'%3E%3Cpath d='M504-480 320-664l56-56 240 240-240 240-56-56 184-184Z'/%3E%3C/svg%3E") !important;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='black'%3E%3Cpath d='M504-480 320-664l56-56 240 240-240 240-56-56 184-184Z'/%3E%3C/svg%3E") !important;
+  -webkit-mask-size: contain !important;
+  mask-size: contain !important;
+  -webkit-mask-repeat: no-repeat !important;
+  mask-repeat: no-repeat !important;
+  -webkit-mask-position: center !important;
+  mask-position: center !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container button.\_pendo-resource-center-right-caret[id^="pendo-right-caret"]::before {
+  background-color: #90a4ae !important;
+}
+
+/* ---------------------------------------------------------------------
+   6b. "< BACK" BUTTON (all sub-views: GuideList, Announcements, Sandbox)
+   [CONFIRMED] across FOUR separate live DOM captures: none of these
+   sub-views has a separate "Back" text-link element — just this bare
+   caret button.
+
+   Different approach from before: rather than trying to out-style
+   whatever Pendo puts on ::before (two prior attempts left a visible
+   leftover shape behind), ::before's content was set to none — a
+   pseudo-element whose content resolves to none doesn't generate a box
+   at all, so whatever Pendo was drawing there had nothing to render
+   onto. A DevTools capture later confirmed this button only ever had
+   an ::after in the first place — ::before was always safe/unused,
+   the real problem the whole time was ::after needing !important.
+   Now that's understood, ::before is repurposed properly: the exact
+   arrow SVG from the reference implementation, via mask (same
+   technique as the badge icon), replacing the earlier Unicode "←"
+   character with a precise vector match. ::after carries just the
+   "Back" text now, instead of icon+text combined. */
+#pendo-resource-center-container .\_pendo-resource-center-left-caret[aria-label="Back to Resource Center Home"] {
+  all: unset !important;
+  position: relative !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important; /* [CONFIRMED] reference .back-link gap */
+  margin: 0 0 0 16px !important;
+  z-index: 20 !important;
+  cursor: pointer !important;
+  order: 2 !important;
+}
+#pendo-resource-center-container .\_pendo-resource-center-left-caret[aria-label="Back to Resource Center Home"]::before {
+  all: unset !important;
+  content: '' !important;
+  display: block !important;
+  width: 12px !important;
+  height: 12px !important;
+  background-color: #006ebb !important;
+  -webkit-mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='black'%3E%3Cpath d='m313-440 224 224-57 56-320-320 320-320 57 56-224 224h487v80H313Z'/%3E%3C/svg%3E") !important;
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='black'%3E%3Cpath d='m313-440 224 224-57 56-320-320 320-320 57 56-224 224h487v80H313Z'/%3E%3C/svg%3E") !important;
+  -webkit-mask-size: contain !important;
+  mask-size: contain !important;
+  -webkit-mask-repeat: no-repeat !important;
+  mask-repeat: no-repeat !important;
+}
+/* BUG FOUND & FIXED: both the arrow (background-color, since it's a
+   masked shape not an actual icon) and the text below were hardcoded
+   to the light-mode blue (#006EBB) with no dark-mode counterpart at
+   all — same gap pattern as several other elements in this file.
+   Confirmed dark value from the reference file: #51B5FC, used for
+   both .back-link\__text and .icon-arrow-left. */
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-resource-center-left-caret[aria-label="Back to Resource Center Home"]::before {
+  background-color: #51b5fc !important;
+}
+#pendo-resource-center-container .\_pendo-resource-center-left-caret[aria-label="Back to Resource Center Home"]::after,
+#pendo-resource-center-container button.\_pendo-resource-center-left-caret[aria-label="Back to Resource Center Home"]::after {
+  all: unset !important;
+  content: 'Back' !important;
+  font-family: 'Lato', -apple-system, BlinkMacSystemFont, sans-serif !important;
+  font-size: 12px !important;
+  font-weight: 400 !important;
+  line-height: 16px !important;
+  color: #006ebb !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-resource-center-left-caret[aria-label="Back to Resource Center Home"]::after,
+body[data-ln-theme="dark"] #pendo-resource-center-container button.\_pendo-resource-center-left-caret[aria-label="Back to Resource Center Home"]::after {
+  color: #51b5fc !important;
+}
+/* [CONFIRMED] .back-link:hover .back-link\__text { text-decoration: underline; }
+   in the reference implementation */
+#pendo-resource-center-container .\_pendo-resource-center-left-caret[aria-label="Back to Resource Center Home"]:hover::after {
+  text-decoration: underline !important;
+}
+
+
+/* ---------------------------------------------------------------------
+   7. IN-PRODUCT GUIDANCE VIEW ("GuideListModule")
+   [CONFIRMED] from live dark-mode Inspect capture.
+   --------------------------------------------------------------------- */
+
+/* Back caret icon and "Back" text label are now handled universally
+   in section 6b above, covering this view along with Announcements
+   and Sandbox modules. */
+
+/* Search bar — [CONFIRMED] light-mode spec now available from the
+   reference implementation: 2px border #C5CED9, 4px radius, focus
+   border-color #006EBB, Detail/Medium text (16px/20px) in #00172E,
+   placeholder same color at 60% opacity. Live previously had a plain
+   1px border in a different color and smaller 12px text — corrected.
+
+   Dark mode is left as the earlier documented design decision: live
+   stays white in both themes, and forcing Figma's dark redline
+   (#00172E bg / #2E4266 stroke) was deliberately not done since a
+   white search field can be a legitimate contrast choice. The
+   reference implementation is light-mode only, so it doesn't settle
+   this one either way — still an open decision, not a bug. */
+/* LNDS ALIGNMENT (supersedes the notes above): Protégé's own LNDS search
+   field (.search-container in the Library, captured live) is 40px tall
+   including a 2px border, 4px radius, Lato 14px weight 500, and in dark
+   mode #00172E fill, #2E4266 border, #CFD8DC text/placeholder. That
+   settles the earlier open decision: the field goes dark in dark mode.
+   Light-mode colors and the focus color are still inferred (not yet
+   captured from a live LNDS field). */
+#pendo-resource-center-container .\_pendo-resource-center-guidelist-module-search-bar {
+  box-sizing: border-box !important;
+  height: 40px !important;
+  border: 2px solid #c5ced9 !important;
+  border-radius: 4px !important;
+  font-family: 'Lato', -apple-system, BlinkMacSystemFont, sans-serif !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+  line-height: 20px !important;
+  color: #00172e !important;
+  background-color: #ffffff !important;
+  /* Pendo draws its magnifier as a background image on this input
+     (confirmed live: a gray outline icon, 15px at 5px 50%). Replaced with
+     the LNDS search icon, copied from Protégé's <ln-icon name="search">,
+     at Protégé's LNDS layout: 16px icon 10px from the field's outer edge
+     (8px inside the 2px border), text starting 36px in. */
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23455A64' fill-rule='evenodd' clip-rule='evenodd' d='M15.131 16.57a8.14 8.14 0 1 1 1.439-1.439L22 20.56 20.561 22zm1.113-6.43a6.105 6.105 0 1 1-12.21 0 6.105 6.105 0 0 1 12.21 0'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: 8px 50% !important;
+  background-size: 16px 16px !important;
+  padding: 0 12px 0 34px !important;
+  text-indent: 0 !important;
+}
+#pendo-resource-center-container .\_pendo-resource-center-guidelist-module-search-bar::placeholder {
+  color: #455a64 !important;
+  opacity: 1 !important;
+}
+#pendo-resource-center-container .\_pendo-resource-center-guidelist-module-search-bar:focus {
+  border-color: #006ebb !important;
+  outline: none !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-resource-center-guidelist-module-search-bar {
+  background-color: #00172e !important;
+  border-color: #2e4266 !important;
+  color: #cfd8dc !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23CFD8DC' fill-rule='evenodd' clip-rule='evenodd' d='M15.131 16.57a8.14 8.14 0 1 1 1.439-1.439L22 20.56 20.561 22zm1.113-6.43a6.105 6.105 0 1 1-12.21 0 6.105 6.105 0 0 1 12.21 0'/%3E%3C/svg%3E") !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-resource-center-guidelist-module-search-bar::placeholder {
+  color: #cfd8dc !important;
+  opacity: 1 !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-resource-center-guidelist-module-search-bar:focus {
+  border-color: #51b5fc !important;
+}
+
+/* List items in this view use a different class than the Home View —
+   confirmed: \_pendo-resource-center-guidelist-module-listed-guide
+
+   BUG FOUND & FIXED: this rule set border-radius and hover but never
+   set padding — unlike the Home View item (section 6 above), which
+   explicitly matches the reference .list-item spec at padding:12px 8px.
+   Without it, this row was falling back to whatever Pendo's native
+   default padding is here, which doesn't match 12px 8px — so the
+   hover background (sized to the row's actual padded box) sat at a
+   different inset than the text inside it, reading as "off-center"
+   relative to how Home View's rows look. Adding the same padding used
+   everywhere else fixes the alignment without needing anything
+   selection/position-specific. */
+#pendo-resource-center-container .\_pendo-resource-center-guidelist-module-listed-guide {
+  border-radius: 4px !important;
+  padding: 12px 8px !important;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+#pendo-resource-center-container .\_pendo-resource-center-guidelist-module-listed-guide:hover {
+  background-color: rgba(176, 190, 197, 0.16) !important;
+}
+/* By request: hover was also dimming/graying the row's own text —
+   only the background highlight should change on hover, not the text
+   color. The text color is set inline by Pendo without !important
+   (confirmed via live HTML: color: rgb(15, 37, 80) with no
+   !important), so locking it explicitly here, in both the resting and
+   hover states, prevents anything else from touching it regardless of
+   what's causing the dimming. */
+#pendo-resource-center-container .\_pendo-resource-center-guidelist-module-listed-guide .bb-text,
+#pendo-resource-center-container .\_pendo-resource-center-guidelist-module-listed-guide .\_pendo-simple-text,
+#pendo-resource-center-container .\_pendo-resource-center-guidelist-module-listed-guide:hover .bb-text,
+#pendo-resource-center-container .\_pendo-resource-center-guidelist-module-listed-guide:hover .\_pendo-simple-text {
+  color: rgb(15, 37, 80) !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-resource-center-guidelist-module-listed-guide .bb-text,
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-resource-center-guidelist-module-listed-guide .\_pendo-simple-text,
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-resource-center-guidelist-module-listed-guide:hover .bb-text,
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-resource-center-guidelist-module-listed-guide:hover .\_pendo-simple-text {
+  color: #fafbfc !important;
+}
+
+
+/* ---------------------------------------------------------------------
+   8. ANNOUNCEMENTS MODULE ("What's New" and "Contact us")
+   [CONFIRMED] both views share data-layout="AnnouncementsModule" — same
+   underlying module type, just loaded with different guide content.
+   Title container/h2 here has NO distinguishing class at all (handled
+   by the universal rules in section 4 via the shared container id).
+
+   Each entry is a full Pendo guide ("announcementBlank" layout) embedded
+   directly — image, bold heading, body text, and a link, all as regular
+   building-block content, not something this stylesheet renders. That's
+   why What's New and Contact us already looked close to Figma in your
+   screenshots: they're authored content, not CSS output.
+
+   Text links (Read more, Start Live Chat) — [CONFIRMED] class
+   .\_pendo-text-link, live color rgb(0,110,187). --prc-link above has
+   been corrected to this real value (was a guess before). Not
+   overriding the color itself since it's already a reasonable match;
+   left as a token in case you want to swap it for the brand accent.
+
+   Card background and radius — CORRECTED. Previously left alone as a
+   subtle, unconfirmed gap (live rgb(244,244,247) vs. a guessed
+   #E5EBF0). The reference implementation gives an exact, different
+   value: #F0F3F5 background, 8px radius (not 3-4px). Scoped to cards
+   inside list items specifically — .\_pendo-step-container-styles is
+   also used by the outer view container itself, so an unscoped rule
+   here would have incorrectly recolored that too.
+
+   Muted text pattern — NEW, wasn't visible in any earlier DOM capture:
+   the reference shows only the FIRST card using full-strength navy
+   text; cards 2 onward use a muted #455A64 for both title and body.
+   Implemented via :not(:first-child) on the confirmed shared list-item
+   class, since the individual text elements don't have their own
+   distinguishing classes to target directly. */
+/* BUG FOUND & FIXED: this whole section had no dark-mode handling at
+   all — every value below was applied unconditionally, so in dark
+   mode these cards kept their light-mode palette (light gray card,
+   dark navy text) sitting inside an otherwise-dark panel. Confirmed
+   dark-mode values from the updated reference file (Protégé\_Help\_
+   Center\_Pendo\_V2.html), which added a body.dark variant for every
+   piece of this card: background, first-card text, muted text, and
+   the link color. Mapped that to our own confirmed dark-mode hook
+   (body[data-ln-theme="dark"]) rather than the reference's body.dark,
+   since that's the selector already confirmed working everywhere else
+   in this file. */
+#pendo-resource-center-container .\_pendo-text-list-item .\_pendo-step-container-styles {
+  background-color: #f0f3f5 !important;
+  border-radius: 8px !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-text-list-item .\_pendo-step-container-styles {
+  background-color: #0b2138 !important;
+}
+
+/* First (non-muted) card — reference gives an explicit #00172E for
+   light mode here; previously left unset and relying on whatever
+   Pendo's native/authored color happened to be, which is fine in
+   light mode but had nothing to fall back on in dark mode. Setting
+   both explicitly now. */
+#pendo-resource-center-container .\_pendo-text-list-item:first-child .\_pendo-text-bold,
+#pendo-resource-center-container .\_pendo-text-list-item:first-child .\_pendo-text-plain {
+  color: #00172e !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-text-list-item:first-child .\_pendo-text-bold,
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-text-list-item:first-child .\_pendo-text-plain {
+  color: #fafbfc !important;
+}
+
+#pendo-resource-center-container .\_pendo-text-list-item:not(:first-child) .\_pendo-text-bold,
+#pendo-resource-center-container .\_pendo-text-list-item:not(:first-child) .\_pendo-text-plain {
+  color: #455a64 !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-text-list-item:not(:first-child) .\_pendo-text-bold,
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-text-list-item:not(:first-child) .\_pendo-text-plain {
+  color: #cfd8dc !important;
+}
+
+#pendo-resource-center-container .\_pendo-text-link {
+  color: #006ebb !important;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container .\_pendo-text-link {
+  color: #51b5fc !important;
+}
+
+
+
+/* ---------------------------------------------------------------------
+   8c. WHAT'S NEW: "READ MORE" LINKS
+   Same link style as the rest of the Help center: LNDS link blue (#006EBB,
+   #51B5FC dark), regular weight, 14/16, underline on hover, with the LNDS
+   open\_in\_new icon (these posts open in a new tab) instead of the "›".
+
+   Why the override is needed: Pendo puts the link words in a bold element
+   inside the link (<a class="\_pendo-text-link"><strong>Read more</strong> ›),
+   and section 8's card-text rules color bold text navy, which beat the link
+   color. The doubled #id makes these rules win regardless.
+
+   The "›" is a separate bit of text directly in the link, so it's hidden by
+   setting the link's own font-size to 0 and restoring the size only on the
+   elements inside it (the words). If a "›" still shows, it's typed into the
+   same bold text as the words; delete it in the Pendo builder.
+   --------------------------------------------------------------------- */
+#pendo-resource-center-container#pendo-resource-center-container [data-layout="AnnouncementsModule"] .\_pendo-text-link {
+  display: inline-flex !important;
+  align-items: center !important;
+  gap: 4px !important;
+  font-size: 0 !important;
+  line-height: 0 !important;
+  color: #006ebb !important;
+  text-decoration: none !important;
+}
+#pendo-resource-center-container#pendo-resource-center-container [data-layout="AnnouncementsModule"] .\_pendo-text-link * {
+  font-family: 'Lato', -apple-system, BlinkMacSystemFont, sans-serif !important;
+  font-size: 14px !important;
+  line-height: 16px !important;
+  font-weight: 400 !important;
+  font-style: normal !important;
+  color: #006ebb !important;
+  text-decoration: none !important;
+}
+#pendo-resource-center-container#pendo-resource-center-container [data-layout="AnnouncementsModule"] .\_pendo-text-link::after {
+  content: "" !important;
+  flex: none;
+  width: 14px;
+  height: 14px;
+  background-color: #006ebb;
+  -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='black'%3E%3Cpath d='M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h560v-280h80v280q0 33-23.5 56.5T760-120H200Zm188-212-56-56 372-372H560v-80h280v280h-80v-144L388-332Z'/%3E%3C/svg%3E") center / contain no-repeat;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 -960 960 960' fill='black'%3E%3Cpath d='M200-120q-33 0-56.5-23.5T120-200v-560q0-33 23.5-56.5T200-840h280v80H200v560h560v-280h80v280q0 33-23.5 56.5T760-120H200Zm188-212-56-56 372-372H560v-80h280v280h-80v-144L388-332Z'/%3E%3C/svg%3E") center / contain no-repeat;
+}
+#pendo-resource-center-container#pendo-resource-center-container [data-layout="AnnouncementsModule"] .\_pendo-text-link:hover * { text-decoration: underline !important; }
+body[data-ln-theme="dark"] #pendo-resource-center-container#pendo-resource-center-container [data-layout="AnnouncementsModule"] .\_pendo-text-link, body[data-ln-theme="dark"] #pendo-resource-center-container#pendo-resource-center-container [data-layout="AnnouncementsModule"] .\_pendo-text-link * { color: #51b5fc !important; }
+body[data-ln-theme="dark"] #pendo-resource-center-container#pendo-resource-center-container [data-layout="AnnouncementsModule"] .\_pendo-text-link::after { background-color: #51b5fc; }
+
+/* ---------------------------------------------------------------------
+   9. SCROLLBAR
+   Confirmed values from Protégé\_Help\_Center\_Pendo\_V2.html (.scroll-
+   container rules): thin, track-less scrollbar in both Firefox
+   (scrollbar-width/scrollbar-color) and WebKit browsers (::-webkit-
+   scrollbar pseudo-elements). Dark mode swaps the thumb color from a
+   dark, semi-transparent navy to a light, semi-transparent one.
+
+   NOT YET CONFIRMED which specific element actually scrolls in the
+   live DOM — the reference names it .scroll-container, but that class
+   hasn't been captured on this project's live panel the way most
+   other selectors in this file have. Applied broadly to the panel's
+   known scrollable regions (the outer container itself and the two
+   list containers already confirmed elsewhere in this file) to cover
+   the most likely candidates; worth a live check to confirm which one
+   is actually scrolling and narrow this down if it turns out to only
+   be one of them. */
+#pendo-resource-center-container,
+#pendo-resource-center-container ol.\_pendo-resource-center-home-list,
+#pendo-resource-center-container ol[id^="pendo-list"] {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(0, 23, 46, 0.24) transparent;
+}
+#pendo-resource-center-container::-webkit-scrollbar,
+#pendo-resource-center-container ol.\_pendo-resource-center-home-list::-webkit-scrollbar,
+#pendo-resource-center-container ol[id^="pendo-list"]::-webkit-scrollbar {
+  width: 6px;
+}
+#pendo-resource-center-container::-webkit-scrollbar-track,
+#pendo-resource-center-container ol.\_pendo-resource-center-home-list::-webkit-scrollbar-track,
+#pendo-resource-center-container ol[id^="pendo-list"]::-webkit-scrollbar-track {
+  background: transparent;
+}
+#pendo-resource-center-container::-webkit-scrollbar-thumb,
+#pendo-resource-center-container ol.\_pendo-resource-center-home-list::-webkit-scrollbar-thumb,
+#pendo-resource-center-container ol[id^="pendo-list"]::-webkit-scrollbar-thumb {
+  background: rgba(0, 23, 46, 0.24);
+  border: none;
+  border-radius: 3px;
+}
+#pendo-resource-center-container::-webkit-scrollbar-thumb:hover,
+#pendo-resource-center-container ol.\_pendo-resource-center-home-list::-webkit-scrollbar-thumb:hover,
+#pendo-resource-center-container ol[id^="pendo-list"]::-webkit-scrollbar-thumb:hover {
+  background: rgba(0, 23, 46, 0.4);
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container,
+body[data-ln-theme="dark"] #pendo-resource-center-container ol.\_pendo-resource-center-home-list,
+body[data-ln-theme="dark"] #pendo-resource-center-container ol[id^="pendo-list"] {
+  scrollbar-color: rgba(250, 251, 252, 0.28) transparent;
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container::-webkit-scrollbar-thumb,
+body[data-ln-theme="dark"] #pendo-resource-center-container ol.\_pendo-resource-center-home-list::-webkit-scrollbar-thumb,
+body[data-ln-theme="dark"] #pendo-resource-center-container ol[id^="pendo-list"]::-webkit-scrollbar-thumb {
+  background: rgba(250, 251, 252, 0.28);
+}
+body[data-ln-theme="dark"] #pendo-resource-center-container::-webkit-scrollbar-thumb:hover,
+body[data-ln-theme="dark"] #pendo-resource-center-container ol.\_pendo-resource-center-home-list::-webkit-scrollbar-thumb:hover,
+body[data-ln-theme="dark"] #pendo-resource-center-container ol[id^="pendo-list"]::-webkit-scrollbar-thumb:hover {
+  background: rgba(250, 251, 252, 0.44);
+}
+
+/* ============================================================================
+   >>> TEMPORARY — INTERNAL SOCIALIZATION NOTICE (Home View only) <<<
+   Added: July 2026. Delete everything between this marker and the matching
+   END marker below when the internal review period is over — this block is
+   fully self-contained and doesn't share any selectors or tokens with the
+   rest of this file, so it can be removed as a single clean unit with no
+   side effects on anything above.
+
+   SECOND ATTEMPT AT SCOPING — the first version used
+   .\_pendo-resource-center-view-transitions[data-layout="HomeViewModule"],
+   which turned out hard to verify: the DOM captures gathered to confirm it
+   kept returning the list content itself rather than that specific wrapper,
+   and the banner was still showing on every view. Rather than keep chasing
+   that element, this uses a class already confirmed unique to the Home
+   View in two separate DOM captures earlier in this build:
+   ol.\_pendo-resource-center-home-list (the Home View's own list container,
+   distinct from the different list classes used on every sub-view).
+   Trade-off: "bottom" is positioned relative to this list's own height
+   (~534px, confirmed), not a guaranteed pixel-exact anchor to the panel's
+   full 600px edge — close enough for a temporary notice.
+   ============================================================================ */
+#pendo-resource-center-container ol.\_pendo-resource-center-home-list {
+  position: relative !important;
+}
+#pendo-resource-center-container ol.\_pendo-resource-center-home-list::after {
+  content: 'Internal preview — for socialization with select users only. Share feedback with Gavin Botha.';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 8px;
+  padding: 8px 12px;
+  background-color: #fff4e5;
+  border: 1px solid #f2c94c;
+  border-radius: 4px;
+  font-family: 'Lato', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-size: 11px;
+  line-height: 14px;
+  color: #6b4e00;
+  text-align: center;
+  z-index: 50;
+  pointer-events: none;
+}
+/* ============================================================================
+   >>> END TEMPORARY — INTERNAL SOCIALIZATION NOTICE <<<
+   ============================================================================ */

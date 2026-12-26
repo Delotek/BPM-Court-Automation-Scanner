@@ -1,0 +1,107 @@
+# Task: Complete Live Playwright Recon (Deliverables 2–4) on Port 9222 — NO Tests
+
+Chrome is now running with `--remote-debugging-port=9222` and signed in to `https://advance.lexis.com/usresearchhome/`.
+
+Attach **read-only** to `http://127.0.0.1:9222` via Playwright (do NOT close Chrome, do NOT modify cookies/auth, do NOT bypass CAPTCHAs, do NOT edit production code yet, and **do NOT create, modify, or run any tests / `pytest`**).
+
+## Execution Mode: Single Checkpointed Script — Finish ALL Phases End-to-End in One Go
+Write a single standalone Python Playwright script outside production code (e.g., `%TEMP%\recon_lexis_11.py`, checkpointing after **every** PDF to `%TEMP%\recon_results.json`) and **execute it immediately to completion in one go**.
+- **Do NOT pause** after verifying filters or after printing search-result counts.
+- **Do NOT stop at `HAS RESULTS`** — every PDF with matching results must finish its **entire** workflow (docket search → flexible title match → **MUST open the matching result** → opened Document view 5-field verification → non-click `Original Source Image` content check → checkpoint saved) **before** advancing to the next PDF.
+- Print live progress (`[1/N] ...`, `[2/N] ...`) as each PDF completes every phase and is checkpointed to `%TEMP%\recon_results.json`.
+
+## 0. Enumerate ALL PDFs in the Target Folder
+Target directory: **`C:\Users\delot\Downloads\recon pdf document`**
+- Dynamically list **every `.pdf` file** in that directory (case-insensitive `*.pdf`, sorted alphabetically).
+- Do NOT rely on a hardcoded count or skip any file—if there are 11, 12, or more PDFs in the folder right now, **every single one of them** must be included in the sequential run and in the final table.
+- Read **all pages** of each PDF locally (not just Page 1) before running its Lexis search.
+
+## 1. MANDATORY Pre-Search Gate: Configure & Verify the 3-Step Filter Setup FIRST
+**Before running ANY docket search**, verify (or re-apply if missing) all three filters in order on `advance.lexis.com`:
+1. **`starting in` dropdown** → **`Briefs, Pleadings and Motions`**. Verify the dropdown displays `Briefs, Pleadings and Motions`.
+2. **`within` (`All Jurisdictions`) dropdown** → under **`States & Territories`**, check **`Kentucky`** (`input#jurisdiction-select-jur:1:40` via `.check()`, generalized so we can check any state name dynamically from filename/Page 1 header). Verify the **`Narrow by: Kentucky`** chip appears.
+3. **`Remember Filters` checkbox** (`#remember-my-filters-checkbox`) → confirm `is_checked() == True` (call `.check()` if unchecked).
+
+**Do NOT enter any search query until all 3 filters are confirmed active.** Record the exact verified Playwright locator for every element above.
+
+## 2. Search Input Method & Reusing the Results-Page Top Search Bar
+When typing into the search box (`#searchTerms` on the home page, or the top search bar on the results page), do **NOT** rely on bare `.fill()` alone (Lexis Advance's JS state can miss it and show *"You did not enter any search terms"* while leaving the `"Legal Phrases"` autocomplete dropdown open). Use:
+1. Click the search input, select all (`Control+a`), `Backspace`.
+2. `press_sequentially(query, delay=30)` so real keyboard/input events fire.
+3. Press `Escape` to dismiss the `"Legal Phrases"` autocomplete dropdown.
+4. Wait ~300 ms, then press `Enter` (or click `button.searchbutton`) and wait for the results page (`Results for: <query>`) to finish loading.
+
+**Reuse the Results-Page Top Search Bar for All Subsequent PDFs:**
+- After completing the 3-step filter setup and running the **first** search, do **NOT** navigate back to the Lexis Advance home page for each remaining PDF.
+- Stay right on the results page and reuse the **top search bar** (`#searchTerms`, where the `Briefs, Pleadings and Motions` category and `KY` jurisdiction filter remain active via **Remember Filters**).
+- Only re-run the 3-step filter setup if a PDF belongs to a **different jurisdiction** or if the active filter chip disappears.
+- Capture and record the selector for the **results-page top search input** separately if it differs from the home page's `#searchTerms`.
+
+## 3. Strict Sequential Processing Rule (NO Skipping — Finish Every Phase Per PDF)
+Process **every single `.pdf` file discovered in `C:\Users\delot\Downloads\recon pdf document`** **strictly sequentially, one file at a time**:
+- **Do NOT skip any PDF** and do NOT jump ahead to the next file while the current file is still loading or has unopened matching results.
+- Even if a PDF has very little/empty extracted text (scanned image PDF like `2024-CA-0502`), still search its **filename-extracted Docket / Case Number** on Lexis Advance, open and verify any matching results, and note the low-text/OCR flag in the report.
+- Only advance to the next PDF once the current PDF has completed **all** applicable phases (docket search → `NOT FOUND` if 0 hits, OR open matching result → 5-field check → non-click `Original Source Image` content check → checkpoint saved) and has a final outcome (`EXACT MATCH`, `NOT FOUND`, `CONSOLIDATED DUPLICATE`, or `NEEDS REVIEW / OCR`).
+
+## 4. Search Rule & Mandatory 5-Field Exact Match Gate
+For each PDF:
+- In the Lexis search box, search **ONLY** the **Docket / Case Number WITHOUT `-MR`** (e.g., strip trailing `-MR` so `2024-CA-0089-MR` is searched as **`2024-CA-0089`**).
+- Do **NOT** search party names (no Party Name fallback — e.g., do NOT search `Ky. Guardianship Adm'rs, LLC v. Baptist Healthcare Sys., Inc.`).
+- Do **NOT** include `-MR`, Role, Filing Date, or Document Type in the search box.
+- **If 0 results are returned** for the Docket / Case Number → immediately record **`NOT FOUND`** in `%TEMP%\recon_results.json` and move straight to the next PDF.
+- Record exact locators for:
+  - Home search input (`#searchTerms`), results-page top search input, and red search button (`button.searchbutton`)
+  - Result count header (e.g., `Briefs, Pleadings and Motions (1)`) and `Results for: <query>` header
+  - Result row container & each row's title link (**Document Title**), court, filing date (**Document Date**), **exact Lexis cite** (e.g., `2024 KY APP. CT. BRIEFS LEXIS 104`), **full party caption**, **full role** (`Appellant`, `Appellee`, `AppellantReply`, `Cross-Appellant`, `Cross-Appellee`, `Amicus`), doc type, and snippet text
+
+### Mandatory 5-Field Match Check (Results List → Opened Document View → `Original Source Image` PDF)
+Before classifying or renaming any PDF as `- DupLa -`, verify that **ALL 5** of these fields are the exact same between the **local PDF** and **both** the **Lexis search result / Document view** and the **`Original Source Image` content**:
+1. **Court Name** (e.g., `Court of Appeals of Kentucky`)
+2. **Docket Number** (e.g., `2024-CA-0089`)
+3. **Party Names** (full party caption / Appellant & Appellee names)
+4. **Document Title** (exact brief title & role, e.g., `BRIEF OF APPELLANTS ...`)
+5. **Document Date** (exact filing date on the brief / cover page, e.g., `July 10, 2024`)
+
+### Step-by-Step Verification Flow (Required for Every PDF with Results)
+1. **MUST Click & Open Matching Results (Flexible Document Title Gate):**
+   - When the search returns 1 or more results, do **NOT** stop at the results list.
+   - If a result has the **same Docket / Case Number** AND a **matching Document Title**, you **MUST click the result title link to open the full Document view** and verify it.
+   - Do **NOT** require a strict string-for-string title match, and do **NOT** reject a result solely because it appends or omits **Party Name(s)** or **Role**:
+     - If both **Role + Brief Type** are present → require they match (e.g., local `Reply Brief of Appellant` matches `REPLY BRIEF OF APPELLANT, TAYLOR CLARK`).
+     - If **Party Name(s)** are missing from the title → match on **Brief Type / Role** alone (e.g., `REPLY BRIEF OF APPELLANT`).
+     - If **Role** is missing from the title → match on **Brief Type + Party Name(s)** (e.g., `BRIEF OF TAYLOR CLARK`) or **Brief Type** alone when the Docket Number matches (e.g., `REPLY BRIEF`).
+     - If multiple results share the same docket number, rank candidates by how many elements match (**Brief Type**, **Role**, **Party Name**) and open the matching candidate(s) sequentially until verified.
+   - Do **NOT** open unrelated results whose Docket Number or Document Title clearly differ.
+2. **Verify Document Details:**
+   - Wait for the Document view (`Document: ...`) to finish loading and verify all **5 fields** (**Court Name, Docket Number, Party Names, Document Title, Document Date**) plus capture locators/values for:
+     - **Reporter / exact Lexis cite**, **Type**, **Prior History**, and **Counsel**.
+3. **Compare `Original Source Image` Content WITHOUT Clicking or Opening It:**
+   - Do **NOT** click or open the `Original Source Image` link (no new tab, no popup, no viewer navigation).
+   - **Method A (Background Fetch via `href`):** Inspect the `Original Source Image` anchor's `href` (or `data-*` URL) from the DOM. If a direct URL exists, fetch the PDF silently in memory using `context.request.get(url)` (reusing the active Lexis cookies). Extract its text in memory (do **NOT** rely on raw `SHA-256` byte hashes alone) and confirm all **5 fields match identically**: **Court Name, Docket Number, Party Names, Document Title, Document Date**.
+   - **Method B (No direct `href` / JS-only link):** Still do **NOT** click `Original Source Image`. Instead, read the already-rendered text inside the Lexis **Document view** (header + body) and confirm all **5 fields match identically**: **Court Name, Docket Number, Party Names, Document Title, Document Date**. Record `method: "document-view-text-only"` in the report.
+4. **Only Rename After All 5 Fields Match:**
+   - Exact duplicate rename format (use exact Lexis cite from the opened document view):
+     **`<stem> - DupLa - <Exact Lexis Cite>.pdf`**
+     *(Example: `KYCOA_2024-CA-0812_AppellantBrief - DupLa - 2024 KY APP. CT. BRIEFS LEXIS 203.pdf`)*
+   - If **any** of the 5 fields (**Court Name, Docket Number, Party Names, Document Title, Document Date**) do **not** match in the opened document or `Original Source Image` content, do **NOT** classify as `- DupLa -`; return to the results list and check the next matching candidate result (or classify as unique / `NEEDS REVIEW`).
+- Specifically resolve both `0089` files (`KYCOA_2024-CA-0089_AppellantBrief.pdf` combined `0089 AND 0121` vs `KYCOA_2024-CA-0089_AppellantBrief(2).pdf` `0089`-only) against the actual opened Document view + non-click **`Original Source Image`** content check so there is zero guesswork about which file matches `2024 KY APP. CT. BRIEFS LEXIS 104`.
+
+## 5. Deliverable (Report First — Do Not Edit Code or Create Tests)
+Return only after **all** PDFs have finished **every** phase in `%TEMP%\recon_results.json`:
+1. **Verified Locator Table** for Steps 1–3, home & results-page top search bar, result row container, title link, document view details, and `Original Source Image` (noting whether it exposes a direct `href` for background fetch).
+2. **Live Lexis Match Table** for **ALL PDFs found in `C:\Users\delot\Downloads\recon pdf document`** (confirming `N/N` fully processed, **none skipped, none stopped at `HAS RESULTS`**) showing:
+   - Processing order (`1/N` through `N/N`) and exact filename
+   - Search query used (Docket/Case Number **without `-MR`** only)
+   - Local PDF vs. Lexis result comparison (**Court Name**, **Docket/Case Number**, **Document Title**, **Party Name(s)**, **Role**, **Document Date**, **exact Lexis cite**)
+   - Whether the matching result was **clicked open** (`YES` / `NO` / `N/A`)
+   - **`Original Source Image` verification method** (`background-fetch` vs `document-view-text-only` vs `N/A`) and match result (`YES` / `NO` / `N/A`)
+   - **5-Field Exact Match Check** (Local PDF vs. Lexis Result vs. `Original Source Image` content):
+     `Court Name` (`YES`/`NO`), `Docket Number` (`YES`/`NO`), `Party Names` (`YES`/`NO`), `Document Title` (`YES`/`NO`), `Document Date` (`YES`/`NO`)
+   - Pass/Fail match result & target classification:
+     - Exact Lexis Advance Duplicate (all 5 fields confirmed via opened Document view + non-click `Original Source Image` content check) → `EXCLUDED/<stem> - DupLa - <Exact Lexis Cite>.pdf` (strip existing sticky notes)
+     - Consolidated Appeal Duplicate → keep 1 primary; companion → `EXCLUDED/<stem>_Exclude Duplicate consolidated brief.pdf`
+     - Not Found / Unique → `INCLUDED/`
+     - Empty/scanned PDF (e.g., `2024-CA-0502`) → flag for OCR / manual review
+3. **Automation Plan** detailing exact minimal changes to `lexis_browser.py`, `lexis_dup_stage.py`, and `pipeline.py` using **only** the verified live selectors (plus fallback/wait rules, the flexible Document Title open gate, the 5-field match gate, and non-click `Original Source Image` content comparison so Run Auto-Process automates accurately one PDF at a time without flakiness or skipping).
+
+Constraints: Do NOT create or run unit tests, test files, or `pytest`. Wait for my approval before modifying production code.

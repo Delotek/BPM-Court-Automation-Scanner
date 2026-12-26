@@ -701,6 +701,8 @@ class MainWindow(QMainWindow):
             self.config,
             on_status=self.set_status,
         )
+        self.auto_process_tab.folders_changed.connect(self._on_auto_process_folders_changed)
+        self.auto_process_tab.lexis_site_changed.connect(self._on_auto_process_lexis_site_changed)
 
         self.tab_stack.addWidget(self.collect_tab)
         self.tab_stack.addWidget(self.auto_process_tab)
@@ -980,6 +982,14 @@ class MainWindow(QMainWindow):
         ok, message = open_in_msedge_immediately(open_urls)
         self.collect_tab.append_log(message, "INFO" if ok else "ERROR")
 
+    def _on_auto_process_folders_changed(self, collected: str, processed: str) -> None:
+        self.collect_tab.append_log(
+            f"Auto-Process folders: collected={collected}, processed={processed}", "INFO"
+        )
+
+    def _on_auto_process_lexis_site_changed(self, label: str, url: str) -> None:
+        self.collect_tab.append_log(f"Lexis site set: {label} ({url})", "INFO")
+
     def _on_tab_changed(self, idx: int) -> None:
         self.tab_stack.setCurrentIndex(idx)
         self.court_bar.setVisible(idx == 0)
@@ -1122,6 +1132,27 @@ class MainWindow(QMainWindow):
             self.set_status("Settings saved.")
 
     def closeEvent(self, event: QCloseEvent) -> None:
+        # Stop any active Auto-Process worker first.
+        ap_tab = getattr(self, "auto_process_tab", None) or getattr(self, "collect_tab", None)
+        # AutoProcessTab may live as an attribute; check common names.
+        for candidate in (getattr(self, "auto_process_tab", None), getattr(self, "collect_tab", None)):
+            if candidate is None:
+                continue
+            pw = getattr(candidate, "_processor_worker", None)
+            if pw is not None and pw.isRunning():
+                try:
+                    pw.request_stop()
+                    pw.wait(10000)
+                except Exception:  # noqa: BLE001
+                    pass
+            lw = getattr(candidate, "_lexis_worker", None)
+            if lw is not None and lw.isRunning():
+                try:
+                    lw.request_stop()
+                    lw.wait(10000)
+                except Exception:  # noqa: BLE001
+                    pass
+
         if self.collect_tab.is_busy():
             reply = QMessageBox.question(
                 self,

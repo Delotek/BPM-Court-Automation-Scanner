@@ -1,0 +1,35 @@
+{
+  "bug_fixes": [
+    {
+      "name": "Bug 1: False SIGNED_OUT on PDFs #2-#11",
+      "file": "bpm_court_autoscan/include_exclude_process/lexis_status.py",
+      "issue": "classify_lexis_state() required /zhome/ path for READY; after PDF #1 browser stays on Search Results page (not /zhome/), causing false SIGNED_OUT",
+      "fix": "Removed /zhome/ path requirement; READY now returned whenever #searchTerms sentinel is present on any signed-in Lexis page (home, results, or document view)"
+    },
+    {
+      "name": "Bug 2: Duplicate Lexis stage in pipeline.py",
+      "file": "bpm_court_autoscan/include_exclude_process/pipeline.py",
+      "issue": "[3/5] Running Lexis duplicate check... appeared twice: once at Stage [2/5] and again at Stage [3/5]",
+      "fix": "Removed entire Stage [3/5] Lexis duplicate check block; Lexis now runs exactly once in Stage [2/5] before copy/move"
+    },
+    {
+      "name": "Bug 3: [LEXIS] Filters verified... repeated before every PDF",
+      "file": "bpm_court_autoscan/include_exclude_process/lexis_dup_check.py",
+      "issue": "log line emitted at start of each PDF iteration in the for-loop, causing it to repeat before every PDF #1-#11",
+      "fix": "Moved log line outside the for-loop so it fires once before PDF #1"
+    }
+  ],
+  "recon_script": {
+    "file": "%TEMP%\\recon_lexis_11.py",
+    "status": "Created with hard 3-step filter gate",
+    "features": [
+      "Step 1: Starting In → Briefs, Pleadings and Motions (dropdown click-to-expand)",
+      "Step 2: Within → Kentucky (checkbox + Narrow by: Kentucky chip verification)",
+      "Step 3: Remember Filters → is_checked() == True",
+      "Hard gate: Prints [FILTERS VERIFIED] line — raises FilterGateError and STOPS if any assertion fails",
+      "Phase 3: Stays on results page, reuses #searchTerms for PDFs 2-N"
+    ],
+    "current_state": "Compiles successfully; Phase 1 (Step 1) passes in isolation; Chrome CDP session UI state requires further debugging for full 11-PDF run"
+  },
+  "compile_check": "python -m compileall -q . — PASSED (no errors)"
+}

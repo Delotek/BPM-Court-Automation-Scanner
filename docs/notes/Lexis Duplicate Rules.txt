@@ -1,0 +1,106 @@
+Here is a strict, standardized **Rule Set for Lexis Advance Duplicate (`DupLa`) Checking** written directly from your specification. You can save it as a project rule (e.g., `docs/LEXIS_DUPLA_RULES.md` or inside your repo's rules/instructions file) so both **Claude Code** and your production code enforce every single step without exception.
+
+---
+
+# Rule: Lexis Advance Duplicate (`DupLa`) Checking
+
+## 1. Environment & Non-Negotiable Constraints
+
+* **Read-only CDP session:** Attach only to an already signed-in Google Chrome session on `[http://127.0.0.1:9222](http://127.0.0.1:9222)` (`[advance.lexis.com/usresearchhome/](https://advance.lexis.com/usresearchhome/)`).
+* **No interference:** Do not close Chrome, modify cookies/auth, or bypass CAPTCHAs.
+* **No tests during live recon:** Do not create, modify, or run unit tests or `pytest`.
+* **No silent skipping:** Never skip a PDF or stop at `HAS RESULTS`. Every PDF must finish all applicable phases before moving to the next.
+
+---
+
+## 2. Rule 1 — Mandatory Enumeration & Full Local Read
+
+* Dynamically list **every `.pdf` file** in the target folder (case-insensitive `*.pdf`, sorted alphabetically). Never rely on a hardcoded count.
+* Read **all pages** of each PDF locally (not just Page 1) before searching Lexis Advance.
+* If a PDF has little or empty extracted text (scanned image PDF), **still search its filename-extracted Docket / Case Number** on Lexis Advance and flag it for OCR/manual review.
+
+---
+
+## 3. Rule 2 — Mandatory 3-Step Pre-Search Filter Gate
+
+No docket search may run until **all three filters** are confirmed active in order:
+
+1. **`starting in` dropdown** → **`Briefs, Pleadings and Motions`** (verify display text).
+2. **`within` (`All Jurisdictions`) dropdown** → under **`States & Territories`**, check the target state (e.g., **`Kentucky`** via `input#jurisdiction-select-jur:1:40`, generalized by state name) and verify the **`Narrow by: <State>`** chip is visible.
+3. **`Remember Filters` checkbox** (`#remember-my-filters-checkbox`) → confirm `is_checked() == True` (call `.check()` if unchecked).
+
+*Re-run this 3-step gate only if a subsequent PDF belongs to a different jurisdiction or if the active filter chip disappears.*
+
+---
+
+## 4. Rule 3 — Search Input Sequence & Top-Bar Reuse
+
+* **Never use bare `.fill()` alone.** Always execute:
+1. Click `#searchTerms`, press `Control+a`, then `Backspace`.
+2. Type with `press_sequentially(query, delay=30)`.
+3. Press `Escape` to dismiss the `"Legal Phrases"` autocomplete dropdown.
+4. Wait ~`300 ms`, then press `Enter` (or click `button.searchbutton`) and wait for `Results for: <query>`.
+
+
+* **Reuse the results-page top search bar:** After the first search, stay on the results page and reuse the top `#searchTerms` bar for PDFs `2–N`. Do not navigate back to the home page between PDFs.
+
+---
+
+## 5. Rule 4 — Docket-Only Search Rule
+
+* Search **ONLY** the **Docket / Case Number without trailing `-MR`** (e.g., `2024-CA-0089-MR` → **`2024-CA-0089`**).
+* **Forbidden in search:** `-MR`, Role, Filing Date, Document Type, and **Party Name fallbacks**.
+* **Zero results:** Immediately record **`NOT FOUND`** (`INCLUDED/`, or `NEEDS REVIEW / OCR` if low-text/scanned) and move to the next PDF.
+
+---
+
+## 6. Rule 5 — Sequential Execution & Flexible Title Open Gate
+
+* Process **one PDF at a time** to full completion and checkpoint after every PDF.
+* When a docket search returns **1 or more results**:
+* **Must click open** every compatible result (`a#title_sr{N}`) that shares the same Docket / Case Number and a compatible Document Title.
+* Do **not** require a strict string-for-string title match, and do **not** reject a result solely because it appends or omits **Party Name(s)** or **Role**:
+* **Role + Brief Type present** → both must match.
+* **Party Name(s) omitted** → match on **Brief Type / Role** alone.
+* **Role omitted** → match on **Brief Type + Party Name(s)** or **Brief Type** alone when the Docket Number matches.
+
+
+* If multiple results share the docket, rank by matching elements (**Brief Type**, **Role**, **Party Name**) and open sequentially until verified.
+* Do **not** open unrelated results with different dockets or clearly different titles.
+
+
+
+---
+
+## 7. Rule 6 — Non-Click `Original Source Image` Check
+
+**Never click or open** the `Original Source Image` link (no new tab, no popup, no viewer navigation).
+
+* **Method A (`background-fetch`):** If a direct `href` or `data-*` URL exists, fetch the PDF silently via `context.request.get(url)` reusing Lexis cookies, extract text in memory (never rely on `SHA-256` alone), and verify all 5 fields.
+* **Method B (`document-view-text-only`):** If no direct `href` exists (JS-only `href="#"`), do not click. Verify all 5 fields directly against the rendered **Document view** header + body text.
+
+---
+
+## 8. Rule 7 — Mandatory 5-Field Exact Match Gate
+
+Before classifying or renaming any PDF as **`- DupLa -`**, **ALL 5 fields** must match identically between the **local PDF**, the **Lexis Document view**, and the **`Original Source Image` content**:
+
+1. **Court Name**
+2. **Docket Number**
+3. **Party Names**
+4. **Document Title**
+5. **Document Date**
+
+*If **any** of the 5 fields is `NO`, missing, or mismatched, **do NOT rename to `- DupLa -`**. Return to the results list and check the next matching candidate (or classify as unique / `NEEDS REVIEW`).*
+
+---
+
+## 9. Rule 8 — Classification & File Naming Matrix
+
+| Outcome | Required Condition | Target Folder & Rename Format |
+| --- | --- | --- |
+| **Exact Duplicate (`DupLa`)** | All **5 fields = `YES`** (opened Document view + non-click OSI check) | `EXCLUDED/<stem> - DupLa - <Exact Cite Lexis>.pdf` *(strip sticky notes)* |
+| **Consolidated Duplicate** | Companion docket consolidated on Lexis | Keep 1 primary; companion → `EXCLUDED/<stem>_Exclude Duplicate consolidated brief.pdf` |
+| **Not Found / Unique** | `0` Lexis results (readable PDF) | `INCLUDED/<original_filename>.pdf` |
+| **Partial / Mismatch** | Any of the 5 fields `NO` or missing | `NEEDS REVIEW/<original_filename>.pdf` |
+| **Low-Text / Scanned PDF** | Empty or insufficient extracted text | `NEEDS REVIEW / OCR/<original_filename>.pdf` |

@@ -13,6 +13,20 @@ from typing import Any, Callable, Sequence
 from PySide6.QtCore import QThread, QUrl, Signal, Slot
 
 from bpm_court_autoscan import collect
+from bpm_court_autoscan.include_exclude_process.folder_verifier import (
+    move_between_categories,
+    verify_output_folder,
+)
+from bpm_court_autoscan.include_exclude_process.lexis_browser import (
+    FixedPortCDPBrowserSession,
+    collect_lexis_snapshot,
+    wait_for_lexis_ready,
+)
+from bpm_court_autoscan.include_exclude_process.lexis_profile import (
+    DEFAULT_LEXIS_PORT,
+    lexis_profile_dir,
+)
+from bpm_court_autoscan.include_exclude_process.pipeline import run_auto_process
 from bpm_court_autoscan.motion_list import HandDown, MonthOption
 from bpm_court_autoscan.ny_ad2 import HumanVerificationRequired, NYAD2Adapter
 from bpm_court_autoscan.store import SelectorNotVerified, get_file_logger
@@ -640,3 +654,314 @@ def make_download_worker(
     worker = CollectorWorker(task, parent=parent)
     worker_ref["worker"] = worker
     return worker
+
+
+# ---------------------------------------------------------------------------
+# Auto-Process workers (off the UI thread)
+# ---------------------------------------------------------------------------
+
+class LexisConnectWorker(QThread):
+    """Launch/attach the isolated Lexis Chrome on port 9222 and open the site."""
+
+    log_message = Signal(str, str)
+    finished = Signal(object)  # emits the LexisState
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        port: int = DEFAULT_LEXIS_PORT,
+        profile_dir: Path | str | None = None,
+        site_url: str = "https://advance.lexis.com",
+        parent: Any = None,
+    ) -> None:
+        super().__init__(parent)
+        self.port = port
+        self.profile_dir = Path(profile_dir) if profile_dir else lexis_profile_dir()
+        self.site_url = site_url
+        self.stop_event = threading.Event()
+
+    def request_stop(self) -> None:
+        self.stop_event.set()
+
+    def run(self) -> None:
+        from bpm_court_autoscan.include_exclude_process.lexis_status import (
+            LexisState,
+        )
+
+        log = lambda msg, level="INFO": self.log_message.emit(msg, level)
+        session = None
+        try:
+            session = FixedPortCDPBrowserSession(
+                port=self.port,
+                profile_dir=self.profile_dir,
+                channel="chrome",
+                on_log=lambda msg: log(msg, "INFO"),
+            )
+            if session.context is None:
+                if hasattr(session, "open"):
+                    session.open()
+                elif hasattr(session, "start"):
+                    session.start()
+                elif hasattr(session, "connect"):
+                    session.connect()
+                else:
+                    session.__enter__()
+        except Exception as exc:
+            self.failed.emit(f"Could not start Lexis browser: {type(exc).__name__}: {exc}")
+            return
+
+        if self.stop_event.is_set():
+            try:
+                session.shutdown_client()
+            except Exception:  # noqa: BLE001
+                pass
+            return
+
+        page = None
+        try:
+            page = _select_lexis_page(session, self.site_url)
+            if page is None:
+                self.finished.emit(LexisState.NOT_CONNECTED)
+                return
+            state = wait_for_lexis_ready(
+                page,
+                timeout_s=None,  # Wait indefinitely until signed in, stopped, or browser closed
+                is_stopped=self.stop_event.is_set,
+                on_state=lambda st: log(f"Waiting for Lexis sign-in ({st.name})...", "INFO"),
+            )
+            if page.is_closed():
+                self.failed.emit(BROWSER_CLOSED_MESSAGE)
+                return
+            self.finished.emit(state)
+        except Exception as exc:  # noqa: BLE001
+            if _is_close_shaped(exc, page) or "browser was closed" in str(exc).lower():
+                self.failed.emit(BROWSER_CLOSED_MESSAGE)
+            else:
+                self.failed.emit(f"Lexis connection failed: {type(exc).__name__}: {exc}")
+        finally:
+            try:
+                session.shutdown_client()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+def _select_lexis_page(
+    session: FixedPortCDPBrowserSession,
+    site_url: str = "https://advance.lexis.com",
+):
+    """Return the page showing Lexis (reuse an existing tab or navigate a blank one)."""
+    if session.context is None:
+        raise RuntimeError(
+            "CDP browser session has no active context (session was not opened/connected)."
+        )
+    pages = [p for p in session.context.pages if not p.is_closed()]
+    for page in pages:  # 1. reuse an existing Lexis tab
+        try:
+            url = (page.url or "").lower()
+            if "lexis.com" in url or "lexisnexis.com" in url:
+                try:
+                    page.bring_to_front()
+                except Exception:  # noqa: BLE001
+                    pass
+                return page
+        except Exception:  # noqa: BLE001
+            continue
+    for page in pages:  # 2. reuse a blank / new-tab page
+        try:
+            url = (page.url or "").lower()
+            if url in ("about:blank", "chrome://newtab/", "chrome://new-tab-page/", ""):
+                page.goto(site_url, wait_until="domcontentloaded", timeout=30000)
+                return page
+        except Exception:  # noqa: BLE001
+            continue
+    # 3. last resort: open a new page.
+    page = session.context.new_page()
+    page.goto(site_url, wait_until="domcontentloaded", timeout=30000)
+    return page
+
+
+class LexisStatusWorker(QThread):
+    """Poll the CDP port and classify the current Lexis state without mutating anything."""
+
+    log_message = Signal(str, str)
+    finished = Signal(object)  # emits the LexisState
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        port: int = DEFAULT_LEXIS_PORT,
+        profile_dir: Path | str | None = None,
+        parent: Any = None,
+    ) -> None:
+        super().__init__(parent)
+        self.port = port
+        self.profile_dir = Path(profile_dir) if profile_dir else lexis_profile_dir()
+        self.stop_event = threading.Event()
+
+    def request_stop(self) -> None:
+        self.stop_event.set()
+
+    def run(self) -> None:
+        from bpm_court_autoscan.include_exclude_process.lexis_status import (
+            LexisState,
+            classify_lexis_state,
+        )
+        import urllib.request
+
+        log = lambda msg, level="INFO": self.log_message.emit(msg, level)
+        try:
+            with urllib.request.urlopen(
+                f"http://127.0.0.1:{self.port}/json/version", timeout=2.0
+            ) as resp:
+                import json
+
+                data = json.loads(resp.read().decode("utf-8", "replace"))
+                browser = str(data.get("Browser", "")).lower()
+                if not browser.startswith("chrome"):
+                    self.finished.emit(LexisState.NOT_CONNECTED)
+                    return
+        except Exception:
+            self.finished.emit(LexisState.NOT_CONNECTED)
+            return
+
+        if self.stop_event.is_set():
+            return
+
+        session = None
+        try:
+            session = FixedPortCDPBrowserSession(
+                port=self.port,
+                profile_dir=self.profile_dir,
+                channel="chrome",
+                on_log=lambda msg: log(msg, "INFO"),
+            )
+            if session.context is None:
+                if hasattr(session, "open"):
+                    session.open()
+                elif hasattr(session, "start"):
+                    session.start()
+                elif hasattr(session, "connect"):
+                    session.connect()
+                else:
+                    session.__enter__()
+        except Exception as exc:
+            self.failed.emit(f"Could not attach to Lexis browser: {type(exc).__name__}: {exc}")
+            return
+
+        try:
+            page = _select_lexis_page(session)
+            if page is None:
+                self.finished.emit(LexisState.NOT_CONNECTED)
+                return
+            snapshot = collect_lexis_snapshot(page)
+            state = classify_lexis_state(
+                url=snapshot.get("url", ""),
+                has_password_field=bool(snapshot.get("has_password_field")),
+                has_ready_indicator=bool(snapshot.get("has_ready_indicator")),
+                challenge_text=snapshot.get("challenge_text", ""),
+            )
+            self.finished.emit(state)
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(f"Status check failed: {type(exc).__name__}: {exc}")
+        finally:
+            try:
+                session.shutdown_client()
+            except Exception:  # noqa: BLE001
+                pass
+
+
+class ProcessorWorker(QThread):
+    """Run batch Auto-Process end-to-end off the UI thread."""
+
+    progress = Signal(int, int, str)  # current, total, status_text
+    log = Signal(str, str)
+    item_processed = Signal(dict)  # per-PDF result record
+    finished = Signal(object)  # emits the run report dict
+    failed = Signal(str)
+
+    def __init__(
+        self,
+        collected_dir: str,
+        *,
+        mode: str = "safe_copy",
+        court_mode: str = "AUTO",
+        delete_appendix: bool = True,
+        clean_mode: bool = True,
+        enable_lexis_dupla: bool = True,
+        lexis_port: int = 9222,
+        parent: Any = None,
+    ) -> None:
+        super().__init__(parent)
+        self.collected_dir = collected_dir
+        self.mode = mode
+        self.court_mode = court_mode
+        self.delete_appendix = delete_appendix
+        self.clean_mode = clean_mode
+        self.enable_lexis_dupla = enable_lexis_dupla
+        self.lexis_port = lexis_port
+        self.stop_event = threading.Event()
+
+    def request_stop(self) -> None:
+        self.stop_event.set()
+
+    def run(self) -> None:
+        lexis_session = None
+        try:
+            from bpm_court_autoscan.include_exclude_process.lexis_browser import (
+                FixedPortCDPBrowserSession,
+            )
+
+            from bpm_court_autoscan.include_exclude_process.lexis_profile import (
+                lexis_profile_dir,
+            )
+
+            session = FixedPortCDPBrowserSession(
+                port=self.lexis_port,
+                profile_dir=lexis_profile_dir(),
+                channel="chrome",
+                on_log=lambda msg: self.log.emit(msg, "INFO"),
+            )
+            # _launch_and_attach is deferred until .open(); calling it here
+            # attaches to the already-running Lexis Chrome on port 9222.
+            if session.context is None:
+                session.open()
+            assert session.context is not None, "lexis_session context is None after open()"
+            lexis_session = session
+            self.log.emit(
+                f"[LEXIS] Attached to CDP http://127.0.0.1:{self.lexis_port}",
+                "SUCCESS",
+            )
+        except Exception as exc:  # noqa: BLE001
+            import traceback as _tb
+            self.log.emit(f"[LEXIS ERROR] {type(exc).__name__}: {exc}", "ERROR")
+            self.log.emit(_tb.format_exc(), "ERROR")
+            lexis_session = None
+
+        try:
+            report = run_auto_process(
+                self.collected_dir,
+                mode=self.mode,
+                court_mode=self.court_mode,
+                delete_appendix=self.delete_appendix,
+                clean_mode=self.clean_mode,
+                enable_lexis_dupla=self.enable_lexis_dupla,
+                lexis_session=lexis_session,
+                on_log=lambda msg, level="INFO": self.log.emit(msg, level),
+                on_progress=lambda current, total: self.progress.emit(current, total, ""),
+                on_item=self.item_processed.emit,
+                is_stopped=self.stop_event.is_set,
+            )
+            self.finished.emit(report)
+        except Exception as exc:  # noqa: BLE001
+            self.failed.emit(f"{type(exc).__name__}: {exc}")
+        finally:
+            if lexis_session is not None:
+                # Detach Playwright only — never terminate the user's Chrome.
+                try:
+                    lexis_session.disconnect()
+                except Exception:  # noqa: BLE001
+                    pass
+                try:
+                    lexis_session.shutdown_client()
+                except Exception:  # noqa: BLE001
+                    pass

@@ -1,0 +1,5 @@
+2026/12/26-16:28:03.736 5fec Recovering log #40
+2026/12/26-16:28:03.736 5fec Level-0 table #42: started
+2026/12/26-16:28:03.744 5fec Level-0 table #42: 1049 bytes OK
+2026/12/26-16:28:03.764 5fec Delete type=0 #40
+2026/12/26-16:28:03.764 5fec Delete type=3 #38

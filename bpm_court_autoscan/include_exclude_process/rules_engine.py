@@ -101,7 +101,14 @@ def _match_rule(ctx: dict[str, Any], rule: dict[str, Any]) -> bool:
     """Evaluate one YAML rule's match_any / match_none / patterns against ctx."""
     import re
 
-    text = _text_lower(ctx)
+    if rule.get("scope") == "title_only":
+        # Scope to document title / cover header only so body boilerplate
+        # ("Certificate of Service", "Appendix", "Order", "Judgment", "Opinion")
+        # does not falsely trigger J3_NOT_BRIEF_GENERIC on valid briefs.
+        title_text = str(ctx.get("title") or "").strip().lower()
+        text = title_text if title_text else _text_lower(ctx)[:500]
+    else:
+        text = _text_lower(ctx)
 
     match_any = rule.get("match_any") or []
     match_none = rule.get("match_none") or []
@@ -136,15 +143,6 @@ def _detect_jurisdiction_and_court(ctx: dict[str, Any]) -> list[dict[str, Any]]:
         court.lower() in text for court in allowed if isinstance(court, str)
     )
 
-    merged = dict(ctx)
-    merged["jurisdiction"] = jurisdiction
-    merged["allowed_court_present"] = allowed_present
-    # Re-run evaluate is not possible here; instead stash on ctx via a sentinel
-    # that the caller picks up. We return an empty hit list and rely on the
-    # engine's merged ctx only within this call — so we MUST register this
-    # detector FIRST and have later detectors read ctx that we cannot mutate.
-    # To keep it simple and correct, we mutate merged_ctx in place through a
-    # shared dict the engine passes by reference (ctx is the same object).
     ctx["jurisdiction"] = jurisdiction
     ctx["allowed_court_present"] = allowed_present
     return []
@@ -152,7 +150,6 @@ def _detect_jurisdiction_and_court(ctx: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _detect_j1_lower_court(ctx: dict[str, Any]) -> list[dict[str, Any]]:
     """§1 — exclude lower/trial courts unless an allowed court is present."""
-    text = _text_lower(ctx)
     rule = next(
         (r for r in ctx.get("rules_config", {}).get("rules", []) if r.get("id") == "J1_LOWER_COURT"),
         None,
@@ -176,7 +173,6 @@ def _detect_j2_allowed_titles(ctx: dict[str, Any]) -> list[dict[str, Any]]:
     hits: list[dict[str, Any]] = []
     rules_config = ctx.get("rules_config", {})
     jurisdiction = ctx.get("jurisdiction", "")
-    text = _text_lower(ctx)
 
     for rule in rules_config.get("rules", []):
         if rule.get("section") != 2:
@@ -198,9 +194,9 @@ def _detect_j2_allowed_titles(ctx: dict[str, Any]) -> list[dict[str, Any]]:
 def _detect_j3_disallowed(ctx: dict[str, Any]) -> list[dict[str, Any]]:
     """§3 — disallowed titles (specific first) and generic not-a-brief fallback.
 
-    Specific named titles fire first; then generic disallow words; then, when
-    nothing from §2 matched at all, the document is not an allowed type and
-    is excluded as generic.
+    Specific named titles fire first; then, only when nothing from §2 matched
+    at all, the generic rule (scoped to title_only) or no-§2-match fallback
+    excludes the document.
     """
     hits: list[dict[str, Any]] = []
     rules_config = ctx.get("rules_config", {}).get("rules", [])
@@ -208,10 +204,15 @@ def _detect_j3_disallowed(ctx: dict[str, Any]) -> list[dict[str, Any]]:
         # No rule config loaded → nothing to disallow; leave default decision.
         return []
     j3_rules = [r for r in rules_config if r.get("section") == 3]
-    specific = [r for r in j3_rules if r.get("patterns") or r.get("match_any")]
     generic = next(
         (r for r in j3_rules if r.get("id") == "J3_NOT_BRIEF_GENERIC"), None
     )
+    specific = [
+        r
+        for r in j3_rules
+        if r.get("id") != "J3_NOT_BRIEF_GENERIC"
+        and (r.get("patterns") or r.get("match_any"))
+    ]
 
     for rule in specific:
         if _match_rule(ctx, rule):
@@ -224,7 +225,8 @@ def _detect_j3_disallowed(ctx: dict[str, Any]) -> list[dict[str, Any]]:
             )
             return hits  # specific match wins; do not fall through to generic
 
-    # Nothing specific matched. If a §2 allowed title fired, it's allowed.
+    # Nothing specific matched. If a §2 allowed title fired, it's allowed —
+    # never let generic boilerplate keywords override a valid §2 brief.
     allowed_fired = any(
         rid.startswith("J2") for rid in ctx.get("_fired_rule_ids", [])
     )
@@ -239,7 +241,7 @@ def _detect_j3_disallowed(ctx: dict[str, Any]) -> list[dict[str, Any]]:
                 "reason": generic.get("reason", ""),
             }
         )
-    elif not any(rid.startswith("J2") for rid in ctx.get("_fired_rule_ids", [])):
+    else:
         # Document type not in allowed list at all → generic exclude.
         hits.append(
             {
@@ -286,7 +288,6 @@ def _detect_f1_stamp_only_fields(ctx: dict[str, Any]) -> list[dict[str, Any]]:
     F1_STAMP_ONLY_* rule (EXCLUDE).
     """
     rules_config = ctx.get("rules_config", {}).get("rules", [])
-    text = _text_lower(ctx)
     blocks = ctx.get("page1_text_blocks") or []
     page_width = float(ctx.get("page_width", 612.0))
     page_height = float(ctx.get("page_height", 792.0))
@@ -445,7 +446,11 @@ def _detect_x5_exceptions(ctx: dict[str, Any]) -> list[dict[str, Any]]:
         b
         for b in (ctx.get("page1_text_blocks") or [])
         if isinstance(b, dict)
-        and _is_stamp_rect(b.get("rect", []), float(ctx.get("page_width", 612.0)), float(ctx.get("page_height", 792.0)))
+        and _is_stamp_rect(
+            b.get("rect", []),
+            float(ctx.get("page_width", 612.0)),
+            float(ctx.get("page_height", 792.0)),
+        )
     ]
     stamp_text = " ".join(str(b.get("text", "")) for b in stamp_blocks).lower()
     court = str(ctx.get("court") or "").strip().lower()
@@ -683,10 +688,104 @@ _VICTIM_NAME_HINTS = (
     "victim ",
 )
 
+# §7 filing-status designations (stamps / official markings).
+_FILING_STATUS_RE = {
+    "WITHDRAWN": re.compile(r"\bwithdrawn\b", re.IGNORECASE),
+    "REJECTED": re.compile(r"\brejected\b", re.IGNORECASE),
+    "SUPERSEDED": re.compile(r"\bsuperseded\b", re.IGNORECASE),
+    "CONFIDENTIAL": re.compile(r"\bconfidential\b", re.IGNORECASE),
+    "RETURNED": re.compile(r"\breturned\b", re.IGNORECASE),
+    "TENDERED": re.compile(r"\btendered\b", re.IGNORECASE),
+    "FILED": re.compile(r"\bfiled\b", re.IGNORECASE),
+}
+
+# §8 full private residential address (house number + street). Street-type
+# suffix list mirrors the §8 address rule; exemptions are checked per match.
+_FULL_ADDRESS_BODY_RE = re.compile(
+    r"\b\d{1,6}\s+[A-Z][A-Za-z0-9 .'-]+\s+"
+    r"(?:Street|St|Avenue|Ave|Road|Rd|Boulevard|Blvd|Lane|Ln|Drive|Dr|Court|Ct|Place|Pl|Way|Terrace|Ter|Circle|Cir|Parkway|Pkwy|Highway|Hwy)\b",
+    flags=re.IGNORECASE,
+)
+
+# Exemption terms that mark an address as NOT a private residence (attorney
+# office, law firm, court, government, commercial, correctional facility, or a
+# disputed/subject property description).
+_ADDRESS_EXEMPTION_TERMS = (
+    "attorney", "law firm", "law office", "counsel", "esq.", "esquire",
+    "court", "clerk of court", "government", "city hall", "county", "state",
+    "federal", "department of", "commercial", "plaza", "suite", "office",
+    "correctional", "prison", "jail", "penitentiary", "detention",
+    "disputed property", "subject property", "premises", "parcel",
+)
+
+# §12 Westlaw attachment branding (bare WL citations and "retrieved from
+# Westlaw"-style legal discussion are NOT attachments).
+_WESTLAW_BRAND_RE = re.compile(
+    r"\bwestlaw\s*(?:edge|next|print(?:out)?|report)?\.?\b"
+    r"|thomson\s+reuters"
+    r"|keycite"
+    r"|printed\s+from\s+westlaw"
+    r"|westlaw\.com"
+    r"|westlaw\s+printout"
+    r"|westlaw\s+report",
+    flags=re.IGNORECASE,
+)
+
+# §12 medical-record attachment markers (general injury/diagnosis/expense
+# discussion is NOT a medical record).
+_MEDICAL_RECORD_RE = re.compile(
+    r"\bmedical records?\b"
+    r"|\bmedical chart\b"
+    r"|\bpatient (?:chart|record|treatment note)\b"
+    r"|\blab(?:oratory)?\s+result\b"
+    r"|\bphysician'?s?\s+note\b"
+    r"|\bnursing\s+(?:note|notes|record)\b"
+    r"|\bpsychiatric\s+(?:record|note|evaluation)\b"
+    r"|\bprescription\s+(?:record|note)\b"
+    r"|\bclinical\s+(?:record|note)\b"
+    r"|\bemr\b"
+    r"|\belectronic medical record\b",
+    flags=re.IGNORECASE,
+)
+
+# §9 bank account: only an unmasked 8–17 digit account number counts.
+_BANK_ACCOUNT_RE = re.compile(
+    r"\bbank account(?: number)?\s*[:#]?\s*(\d{8,17})\b", re.IGNORECASE
+)
+
+# §12 PII / cleanup markers.
+_PHONE_RE = re.compile(r"\b(?:\+?1\s*[\-.\s]?)?\(?\d{3}\)?[\-.\s]?\d{3}[\-.\s]?\d{4}\b")
+_EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}\b")
+_DOB_RE = re.compile(
+    r"\b(?:date of birth|dob|born)\b[^\n]{0,40}?\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b"
+    r"|\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b.*?\b(?:date of birth|dob|born)\b",
+    flags=re.IGNORECASE,
+)
+_MINOR_HINT_RE = re.compile(
+    r"\b(?:minor|child|infant|baby|toddler|teenager|juvenile)\b", flags=re.IGNORECASE
+)
+_AGE_RE = re.compile(
+    r"\b(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|"
+    r"thirteen|fourteen|fifteen|sixteen|seventeen|\d{1,2})\s*[- ]?year[- ]?old\b",
+    flags=re.IGNORECASE,
+)
+_PHOTOGRAPH_RE = re.compile(
+    r"\b(?:photograph|photo|picture|image|snapshot)\b", flags=re.IGNORECASE
+)
+_ENVELOPE_RE = re.compile(
+    r"\b(?:mailing envelope|return envelope|envelope|reverse side|bleed.?through)\b",
+    flags=re.IGNORECASE,
+)
+
+# Professional contacts that are exempt from private phone/email PII flags.
+_PROFESSIONAL_CONTACT_TERMS = (
+    "attorney", "law firm", "counsel", "esq.", "esquire",
+    "court", "clerk", "judge", "justice",
+)
+
 
 def _detect_s8_sensitive(ctx: dict[str, Any]) -> list[dict[str, Any]]:
     """§8 — sensitive / restricted case types (text + caption scan)."""
-    text = _text_lower(ctx)
     all_text = " ".join(
         str(t) for t in (ctx.get("page_texts") or [ctx.get("page1_text", "")])
     )
@@ -760,10 +859,109 @@ def _detect_s8_sensitive(ctx: dict[str, Any]) -> list[dict[str, Any]]:
             }
         )
 
+    # S8_FULL_ADDRESS_BODY — full private residential address (house number +
+    # street) inside the document BODY (not stamp/margin furniture). Exemptions:
+    # attorney offices, law firms, courts, government offices, commercial
+    # properties, correctional facility mailing addresses, and disputed /
+    # subject property descriptions are NOT private residences.
+    page1_blocks = ctx.get("page1_text_blocks") or []
+    body_text = " ".join(
+        str(b.get("text", "")) for b in page1_blocks if isinstance(b, dict)
+    ) if page1_blocks else ""
+    body_text = body_text or all_text_lower
+    for m in _FULL_ADDRESS_BODY_RE.finditer(body_text):
+        window = body_text[max(0, m.start() - 120): m.end() + 120].lower()
+        if any(term in window for term in _ADDRESS_EXEMPTION_TERMS):
+            continue  # not a private residence → no flag
+        hits.append(
+            {
+                "id": "S8_FULL_ADDRESS_BODY",
+                "decision": "EXCLUDE",
+                "reason": "full private residential address (house number + street) inside the document body",
+            }
+        )
+        break
+
     return hits
 
 
-# ------------------------------------------------ §9 confidential / redaction
+# ------------------------------------------------ §7 filing-status checks
+# Q7_STRICKEN strict: any page/exhibit/attachment officially marked STRICKEN
+# → whole-document EXCLUDE (never salvage stricken pages).
+# Q7_WITHDRAWN / Q7_REJECTED / Q7_SUPERSEDED → EXCLUDE.
+# Q7_CONFIDENTIAL → REVIEW if ambiguous.
+# RETURNED/TENDERED stamp guard: do NOT auto-exclude when a subsequent official
+# FILED stamp is present.
+_FILING_STATUS_RULE_MAP = {
+    "WITHDRAWN": ("Q7_WITHDRAWN", "EXCLUDE"),
+    "REJECTED": ("Q7_REJECTED", "EXCLUDE"),
+    "SUPERSEDED": ("Q7_SUPERSEDED", "EXCLUDE"),
+    "CONFIDENTIAL": ("Q7_CONFIDENTIAL", "REVIEW"),
+}
+
+
+def _detect_q7_filing_status(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """§7 — filing-status designations (official stamps/markings).
+
+    STRICKEN always whole-document EXCLUDE. WITHDRAWN/REJECTED/SUPERSEDED →
+    EXCLUDE. CONFIDENTIAL → REVIEW. RETURNED/TENDERED alone is NOT an exclude:
+    a subsequent official FILED stamp clears it.
+    """
+    all_text = " ".join(
+        str(t) for t in (ctx.get("page_texts") or [ctx.get("page1_text", "")])
+    )
+    filename = str(ctx.get("filename", "")).lower()
+    combined = f"{all_text} {filename}".lower()
+
+    has_filed = bool(_FILING_STATUS_RE["FILED"].search(combined))
+    hits: list[dict[str, Any]] = []
+
+    # STRICKEN: strict whole-document EXCLUDE. Ignore references to a "motion to
+    # strike" or another stricken filing (those are not this document being
+    # stricken).
+    if re.search(r"\bstricken\b", combined):
+        # Only treat as this document stricken when not clearly a motion-to-strike
+        # reference about a different filing.
+        if not re.search(r"motion\s+to\s+strike|stricken\s+(?:filing|pleading|brief)\b", combined):
+            hits.append(
+                {
+                    "id": "Q7_STRICKEN",
+                    "decision": "EXCLUDE",
+                    "reason": "STRICKEN designation detected — whole-document EXCLUDE (never salvage stricken pages)",
+                }
+            )
+
+    for label, regex in _FILING_STATUS_RE.items():
+        if label in ("STRICKEN", "FILED", "RETURNED", "TENDERED"):
+            continue
+        if not regex.search(combined):
+            continue
+        rule_id, decision = _FILING_STATUS_RULE_MAP[label]
+        hits.append(
+            {
+                "id": rule_id,
+                "decision": decision,
+                "reason": f"{label} designation detected",
+            }
+        )
+
+    # RETURNED / TENDERED stamp guard: do NOT auto-exclude when a subsequent
+    # official FILED stamp is present.
+    for label in ("RETURNED", "TENDERED"):
+        if not _FILING_STATUS_RE[label].search(combined):
+            continue
+        if has_filed:
+            continue  # subsequently filed → not excluded
+        hits.append(
+            {
+                "id": f"Q7_{label}",
+                "decision": "REVIEW",
+                "reason": f"{label} stamp present without a subsequent FILED stamp — verify",
+            }
+        )
+
+    return hits
+
 
 # Confidential tokens (§9 + §12 share this list): SSN/SSS, TIN/Tax ID, SID #,
 # Driver's License #, bank account numbers, medical records.
@@ -1111,12 +1309,6 @@ def apply_excluded_filename(filename: str, reason: str) -> str:
 
 # ------------------------------------------------ §12 PDF cleanup pages
 
-_WESTLAW_RE = re.compile(r"\bwestlaw\b", re.IGNORECASE)
-_MEDICAL_RE = re.compile(
-    r"\bmedical records?\b|\bpatient treatment\b|\bmedical history\b|"
-    r"\bnurse'?s? notes?\b|\bmedical exhibit\b",
-    re.IGNORECASE,
-)
 _EXHIBIT_RE = re.compile(r"\bexhibit\b|\battachment\b|\bappendix\b", re.IGNORECASE)
 
 
@@ -1144,10 +1336,15 @@ def _detect_p12_cleanup_pages(ctx: dict[str, Any]) -> list[dict[str, Any]]:
     for page_num, text in enumerate(page_texts, start=1):
         if page_num == 1 or not text.strip():
             continue  # body cover page is never an attachment
-        if _WESTLAW_RE.search(text):
+        # Westlaw attachments require actual Westlaw / Westlaw Edge / Thomson
+        # Reuters / KeyCite branding or printout markers — bare WL citations and
+        # ordinary legal discussion of "Westlaw" are NOT attachments.
+        if _WESTLAW_BRAND_RE.search(text):
             westlaw_pages.append(page_num)
             continue
-        if _MEDICAL_RE.search(text):
+        # Medical-record attachments require actual clinical/chart/lab/treatment
+        # markers — general injury/diagnosis/expense discussion is NOT a record.
+        if _MEDICAL_RECORD_RE.search(text):
             medical_pages.append(page_num)
             continue
         if page_num in confidential_found:
@@ -1195,6 +1392,116 @@ def _detect_p12_cleanup_pages(ctx: dict[str, Any]) -> list[dict[str, Any]]:
     return hits
 
 
+# ------------------------------------------------ §12 PII / cleanup pages
+# Photographs of minors, full DOBs, private phone/email, and reverse-side /
+# bleed-through / mailing-envelope scans within an otherwise complete brief are
+# removable-page flags (REVIEW); envelope-only / appendix-only remains EXCLUDE.
+# Masking rule: logs / reasons / sticky notes / UI results report only category
+# + 1-based physical page number — never the actual sensitive value.
+_PROFESSIONAL_CONTACT_RE = re.compile(
+    r"\b(?:attorney|law firm|counsel|esq\.|esquire|court|clerk|judge|justice)\b",
+    flags=re.IGNORECASE,
+)
+
+
+def _is_professional_contact_window(text: str, pos: int) -> bool:
+    """True when a phone/email near *pos* belongs to a professional (attorney,
+    court, clerk, judge) contact block rather than a private party's number."""
+    window = text[max(0, pos - 160): pos + 160].lower()
+    return bool(_PROFESSIONAL_CONTACT_RE.search(window))
+
+
+def _detect_p12_pii_pages(ctx: dict[str, Any]) -> list[dict[str, Any]]:
+    """§12 — PII / cleanup page flags (removable pages, never body pages).
+
+    Returns hits carrying ``page_deletions`` (1-based physical page numbers only)
+    with a REVIEW decision. Sensitive values are never echoed in reasons — only
+    category + page number.
+    """
+    page_texts_raw = ctx.get("page_texts")
+    if page_texts_raw is None:
+        return []
+    page_texts = [str(t) for t in page_texts_raw]
+    hits: list[dict[str, Any]] = []
+
+    photograph_minor_pages: list[int] = []
+    dob_pages: list[int] = []
+    phone_pages: list[int] = []
+    email_pages: list[int] = []
+    envelope_pages: list[int] = []
+
+    for page_num, text in enumerate(page_texts, start=1):
+        if not text.strip():
+            continue
+        text_lower = text.lower()
+
+        # Photograph of a minor: photo mention + minor/age hint on the same page.
+        if _PHOTOGRAPH_RE.search(text) and (
+            _MINOR_HINT_RE.search(text) or _AGE_RE.search(text)
+        ):
+            photograph_minor_pages.append(page_num)
+
+        # Full DOB (date of birth / born) — flag regardless of deceased status.
+        if _DOB_RE.search(text):
+            dob_pages.append(page_num)
+
+        # Private phone numbers — exempt professional attorney/court contacts.
+        for m in _PHONE_RE.finditer(text):
+            if not _is_professional_contact_window(text, m.start()):
+                phone_pages.append(page_num)
+                break
+
+        # Private email addresses — exempt professional contacts.
+        for m in _EMAIL_RE.finditer(text):
+            if not _is_professional_contact_window(text, m.start()):
+                email_pages.append(page_num)
+                break
+
+        # Reverse-side scan / bleed-through / mailing envelope within a brief.
+        if _ENVELOPE_RE.search(text_lower):
+            envelope_pages.append(page_num)
+
+    def _page_hit(rule_id: str, reason: str, pages: list[int]) -> dict[str, Any]:
+        return {
+            "id": rule_id,
+            "decision": "REVIEW",
+            "reason": reason,
+            "page_deletions": sorted(set(pages)),
+        }
+
+    if photograph_minor_pages:
+        hits.append(_page_hit(
+            "P12_PHOTOGRAPH_MINOR",
+            "photograph of a minor flagged for removal — age uncertain, verify",
+            photograph_minor_pages,
+        ))
+    if dob_pages:
+        hits.append(_page_hit(
+            "P12_DOB",
+            "full date of birth present — flagged for removal",
+            dob_pages,
+        ))
+    if phone_pages:
+        hits.append(_page_hit(
+            "P12_PHONE",
+            "private phone number present — flagged for removal",
+            phone_pages,
+        ))
+    if email_pages:
+        hits.append(_page_hit(
+            "P12_EMAIL",
+            "private email address present — flagged for removal",
+            email_pages,
+        ))
+    if envelope_pages:
+        hits.append(_page_hit(
+            "P12_ENVELOPE",
+            "mailing envelope / reverse-side scan page flagged for removal",
+            envelope_pages,
+        ))
+    return hits
+
+
 # Wire detectors into the engine evaluate flow.
 _REGISTERED_DETECTORS: list[Any] = [
     _detect_jurisdiction_and_court,
@@ -1206,9 +1513,11 @@ _REGISTERED_DETECTORS: list[Any] = [
     _detect_x5_exceptions,
     _detect_a6_appendix_first_page,
     _detect_q7_quality,
+    _detect_q7_filing_status,
     _detect_s8_sensitive,
     _detect_c9_confidential,
     _detect_p12_cleanup_pages,
+    _detect_p12_pii_pages,
 ]
 
 
@@ -1296,7 +1605,8 @@ class RuleEngine:
         redactions: list[dict[str, Any]] = []
         rename_suffix: str | None = None
 
-        for hit in _run_detectors(merged_ctx):
+        hits = _run_detectors(merged_ctx)
+        for hit in hits:
             hit_id = str(hit.get("id", ""))
             hit_decision = str(hit.get("decision", _DEFAULT_DECISION))
             decision = _strict_decision(decision, hit_decision)
@@ -1328,21 +1638,109 @@ class RuleEngine:
             if not substantive_excludes:
                 decision = "REVIEW"
 
+        # Kentucky consolidated-case "MR" comment (KYCOA / KYSUP).
+        jurisdiction = str(merged_ctx.get("jurisdiction", "")).lower()
+        if jurisdiction in ("kentucky", "kycoa", "kysup"):
+            sticky_notes.append("MR")
+
+        # DupLa suffix for duplicates confirmed from Lexis Advance per
+        # docs/LEXIS_DUPLA_RULES.md: "<stem> - DupLa - <Exact Cite Lexis>.pdf".
+        if merged_ctx.get("lexis_dup_confirmed") and rename_suffix is None:
+            cite = merged_ctx.get("lexis_cite") or merged_ctx.get("lexis_site")
+            rename_suffix = f" - DupLa - {cite}" if cite else " - DupLa"
+
         if decision is None:
             decision = self.rules.get("default_decision", _DEFAULT_DECISION)
+
+        # --- Coverage ledger (§5 strict fail-closed) ---
+        page_texts_raw = merged_ctx.get("page_texts")
+        if page_texts_raw is None:
+            page_texts = [str(merged_ctx.get("page1_text") or "")]
+        else:
+            page_texts = [str(t) for t in page_texts_raw]
+        total_pages = len(page_texts)
+        text_pages = sum(1 for t in page_texts if t.strip())
+        visual_pages = total_pages - text_pages
+        unverified_pages = sum(
+            1 for t in page_texts if len(t.strip()) < 30
+        )
+
+        coverage = {
+            "total_pages": total_pages,
+            "text_ranges": text_pages,
+            "visual_ranges": visual_pages,
+            "unverified_ranges": unverified_pages,
+        }
+
+        # Per-category check statuses: CLEAR | FOUND | UNVERIFIED | NOT_CHECKED.
+        # Never emit CLEAR for an uninspected image-only page range.
+        page_texts_available = merged_ctx.get("page_texts") is not None
+        has_unverified_page = unverified_pages > 0
+
+        def _cat_status(prefixes: tuple[str, ...], page_dependent: bool = False) -> str:
+            fired_here = any(rid.startswith(prefixes) for rid in fired)
+            if fired_here:
+                return "FOUND"
+            if page_dependent and not page_texts_available:
+                return "NOT_CHECKED"
+            if page_dependent and has_unverified_page:
+                return "UNVERIFIED"
+            return "CLEAR"
+
+        check_statuses = {
+            "courts": _cat_status(("J1",)),
+            "titles": _cat_status(("J2", "J3")),
+            "fields": _cat_status(("F1",)),
+            "quality": _cat_status(("Q7",), page_dependent=True),
+            "sensitive": _cat_status(("S8",)),
+            "confidential": _cat_status(("C9",), page_dependent=True),
+            "cleanup": _cat_status(("P12",), page_dependent=True),
+            "duplicates": _cat_status(("D10",)),
+        }
+
+        # Fail-closed: never provisionally INCLUDE a document that could not be
+        # fully verified. When there is no confirmed whole-document EXCLUDE and a
+        # mandatory check / scanned page range is UNVERIFIED or NOT_CHECKED with
+        # nothing usable to go on, force REVIEW. Pre-cleared files are exempt.
+        pre_cleared = bool(merged_ctx.get("pre_cleared"))
+        has_exclude = decision == "EXCLUDE"
+        any_unverified = any(s in ("UNVERIFIED", "NOT_CHECKED") for s in check_statuses.values())
+        page1_usable = bool(str(merged_ctx.get("page1_text") or "").strip())
+        if (
+            not has_exclude
+            and any_unverified
+            and not pre_cleared
+            and not page1_usable
+        ):
+            decision = "REVIEW"
 
         # De-duplicate fired rule IDs while preserving order.
         seen: set[str] = set()
         fired = [rid for rid in fired if not (rid in seen or seen.add(rid))]
         page_deletions = sorted(set(page_deletions))
 
+        # Human-readable reasons in fired order (pipeline uses the first for
+        # the §11 excluded filename suffix).
+        reasons: list[str] = []
+        seen_reasons: set[str] = set()
+        for hit in hits:
+            hit_id = str(hit.get("id", ""))
+            if hit_id in seen_reasons:
+                continue
+            seen_reasons.add(hit_id)
+            if hit.get("reason"):
+                reasons.append(f"{hit_id}: {hit['reason']}")
+
         return {
             "decision": decision,
             "rules": fired,
+            "reasons": reasons,
             "sticky_notes": sticky_notes,
             "page_deletions": page_deletions,
             "redactions": redactions,
             "rename_suffix": rename_suffix,
+            "coverage": coverage,
+            "check_statuses": check_statuses,
         }
 
 

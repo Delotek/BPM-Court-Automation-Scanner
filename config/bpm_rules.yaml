@@ -3,6 +3,13 @@
 # Every rule carries a section-tagged ID (§1–§12) matching the Job Aid rule spec.
 # Rule evaluation happens in ``include_exclude_process/rules_engine.py``.
 #
+# Pipeline order:
+#   Pass 1: Enumerate all *.pdf files and extract local metadata (all pages).
+#   Pass 2: Lexis Advance duplicate checking (`docs/LEXIS_DUPLA_RULES.md`) runs
+#           FIRST as a single pass (D10_LEXIS_DUP, D10_CONSOLIDATED_DUP) BEFORE
+#           any copy, move, or rename.
+#   Pass 3: Apply §1–§12 rules and copy/move/rename into destination folders.
+#
 # Decision semantics:
 #   INCLUDE   -> output folder INCLUDED
 #   EXCLUDE   -> output folder EXCLUDED
@@ -31,7 +38,7 @@ rules:
     decision: EXCLUDE
     reason: "lower / trial court not in allowed jurisdiction scope"
     match_any:
-      - "\\b(disctrict|district|superior|circuit|county|family|criminal|municipal|magistrate|probate|town|village|justice)\\s+court\\b"
+      - "\\b(district|superior|circuit|county|family|criminal|municipal|magistrate|probate|town|village|justice)\\s+court\\b"
       - "\\b(united states)\\s+(district|bankruptcy|circuit)\\s+court\\b"
       - "\\b(u\\.s\\.?)\\s+(district|bankruptcy|circuit)\\b"
     match_none:
@@ -148,10 +155,58 @@ rules:
     jurisdiction: "indiana"
     patterns: ["response to petition to transfer"]
 
+  # Additional allowed brief titles (§2). Numeric / parenthetical filename
+  # suffixes (Brief1, Brief2, (1), (2)) are preserved by the filename matcher
+  # and do not disqualify a title.
+  - id: J2_BRIEF_RESPONSE
+    section: 2
+    decision: INCLUDE
+    reason: "appellee / respondent response brief"
+    patterns: ["response\\s+brief"]
+  - id: J2_BRIEF_APPELLANT_REPLY
+    section: 2
+    decision: INCLUDE
+    reason: "appellant reply brief"
+    patterns: ["appellant\\s+reply\\s+brief"]
+  - id: J2_BRIEF_CROSS_APPELLANT
+    section: 2
+    decision: INCLUDE
+    reason: "cross-appellant brief"
+    patterns: ["cross-?appellant\\s+brief"]
+  - id: J2_BRIEF_CROSS_APPELLEE
+    section: 2
+    decision: INCLUDE
+    reason: "cross-appellee brief"
+    patterns: ["cross-?appellee\\s+brief"]
+  - id: J2_BRIEF_CROSS_APPELLANT_REPLY
+    section: 2
+    decision: INCLUDE
+    reason: "cross-appellant reply brief"
+    patterns: ["cross-?appellant\\s+reply\\s+brief"]
+  - id: J2_BRIEF_COMBINED_APPELLEE_CROSS_APPELLANT
+    section: 2
+    decision: INCLUDE
+    reason: "combined appellee / cross-appellant brief"
+    patterns: ["combined appellee/cross-appellant\\s+brief", "combined appellee.*cross-appellant\\s+brief"]
+  - id: J2_BRIEF_COMBINED_REPLY_CROSS_APPELLEE
+    section: 2
+    decision: INCLUDE
+    reason: "combined reply / cross-appellee brief"
+    patterns: ["combined reply/cross-appellee\\s+brief", "combined reply.*cross-appellee\\s+brief"]
+  - id: J2_BRIEF_PRO_SE
+    section: 2
+    decision: INCLUDE
+    reason: "pro se brief"
+    patterns: ["pro se\\s+brief"]
+
   # ------------------------------------------------------------------ §3 disallow
+  # IMPORTANT: Scope to document title / cover-page header only — do NOT match
+  # boilerplate words (e.g. "Certificate of Service", "Appendix", "Order",
+  # "Judgment", "Opinion") inside valid briefs, or skip when any J2_* brief rule matches.
   - id: J3_NOT_BRIEF_GENERIC
     section: 3
     decision: EXCLUDE
+    scope: title_only
     reason: "document type not in allowed list"
     match_any:
       - "\\bnotice\\b"
@@ -268,7 +323,23 @@ rules:
   - id: Q7_STRICKEN
     section: 7
     decision: EXCLUDE
-    reason: "STRICKEN designation detected"
+    reason: "STRICKEN designation detected — whole-document EXCLUDE (never salvage stricken pages)"
+  - id: Q7_WITHDRAWN
+    section: 7
+    decision: EXCLUDE
+    reason: "document marked WITHDRAWN — excluded"
+  - id: Q7_REJECTED
+    section: 7
+    decision: EXCLUDE
+    reason: "document marked REJECTED — excluded"
+  - id: Q7_CONFIDENTIAL
+    section: 7
+    decision: REVIEW
+    reason: "document marked CONFIDENTIAL — verify before including"
+  - id: Q7_SUPERSEDED
+    section: 7
+    decision: EXCLUDE
+    reason: "document marked SUPERSEDED by a later filing — excluded"
   - id: Q7_SEALED
     section: 7
     decision: EXCLUDE
@@ -307,6 +378,10 @@ rules:
     section: 8
     decision: EXCLUDE
     reason: "full address with house number detected"
+  - id: S8_FULL_ADDRESS_BODY
+    section: 8
+    decision: EXCLUDE
+    reason: "full private residential address (house number + street) inside the document body"
 
   # --------------------------------------- §9 confidential / unredacted info
   - id: C9_APPENDIX_CONFIDENTIAL
@@ -331,10 +406,13 @@ rules:
     section: 10
     decision: EXCLUDE
     reason: "consolidated case duplicate — only one copy kept"
+    rename_pattern: "EXCLUDED/<stem>_Exclude Duplicate consolidated brief.pdf"
   - id: D10_LEXIS_DUP
     section: 10
     decision: EXCLUDE
-    reason: "duplicate already published on Lexis Advance"
+    reason: "duplicate already published on Lexis Advance (all 5 fields matched per docs/LEXIS_DUPLA_RULES.md)"
+    rename_pattern: "EXCLUDED/<stem> - DupLa - <Exact Cite Lexis>.pdf"
+    strip_sticky_notes: true
 
   # ---------------------------------------------------------------- §12 cleanup
   - id: P12_WESTLAW_PAGES

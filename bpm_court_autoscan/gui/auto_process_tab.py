@@ -3,28 +3,31 @@
 from __future__ import annotations
 
 import html
+import os
+import tempfile
 from pathlib import Path
 from typing import Any, Callable
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QTextCursor
+from PySide6.QtCore import Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QPainter, QPen, QPixmap, QTextCursor
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
     QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPlainTextEdit,
     QProgressBar,
     QPushButton,
     QSizePolicy,
     QSplitter,
     QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
@@ -34,6 +37,32 @@ from bpm_court_autoscan.gui.theme import (
     TEXT_SECONDARY,
     mono_font,
 )
+from bpm_court_autoscan.gui.worker import (
+    LexisConnectWorker,
+    LexisStatusWorker,
+    ProcessorWorker,
+)
+from bpm_court_autoscan.include_exclude_process.folder_verifier import (
+    move_between_categories,
+    verify_output_folder,
+)
+from bpm_court_autoscan.include_exclude_process.lexis_profile import lexis_profile_dir
+from bpm_court_autoscan.include_exclude_process.pipeline import run_auto_process
+
+LEXIS_SITES: dict[str, dict[str, str]] = {
+    "Lexis Advance  —  Classic / Light (advance.lexis.com)": {
+        "key": "lexis_advance",
+        "url": "https://advance.lexis.com/usresearchhome/",
+        "hint": "Classic white-themed interface with top 'Search for / starting in / within' bar.",
+    },
+    "Lexis+  —  New UI / Dark (plus.lexis.com)": {
+        "key": "lexis_plus",
+        "url": "https://plus.lexis.com/zhome/",
+        "hint": "Newer dark-themed interface with left sidebar (Legal Research, Folders, History).",
+    },
+}
+
+_SPINNER_FRAMES = ("⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏")
 
 _LOG_LEVEL_COLORS = {
     "INFO": "#34d399",
@@ -61,20 +90,20 @@ class _MetricCard(QFrame):
         super().__init__(parent)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setMinimumHeight(54)
+        self.setMinimumHeight(74)
         self._accent = accent_color
         self._active = active
         self._apply_style()
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(10, 5, 10, 5)
-        layout.setSpacing(1)
+        layout.setContentsMargins(12, 10, 12, 10)
+        layout.setSpacing(4)
 
         top_row = QHBoxLayout()
-        top_row.setSpacing(4)
+        top_row.setSpacing(6)
         self.title_lbl = QLabel(title)
         self.title_lbl.setStyleSheet(
-            f"color: {TEXT_SECONDARY}; font-size: 10px; font-weight: 600; "
+            f"color: {TEXT_PRIMARY}; font-size: 11px; font-weight: 600; "
             "background: transparent; border: none;"
         )
         top_row.addWidget(self.title_lbl)
@@ -82,27 +111,25 @@ class _MetricCard(QFrame):
 
         dot = QLabel("●")
         dot.setStyleSheet(
-            f"color: {accent_color}; font-size: 7px; background: transparent; border: none;"
+            f"color: {accent_color}; font-size: 8px; background: transparent; border: none;"
         )
         top_row.addWidget(dot)
         layout.addLayout(top_row)
 
-        val_row = QHBoxLayout()
-        val_row.setSpacing(6)
+        val_color = "#f8fafc" if active else accent_color
         self.value_lbl = QLabel(value)
         self.value_lbl.setStyleSheet(
-            f"color: {accent_color}; font-size: 16px; font-weight: 700; "
+            f"color: {val_color}; font-size: 20px; font-weight: 700; "
             "background: transparent; border: none;"
         )
-        val_row.addWidget(self.value_lbl)
+        layout.addWidget(self.value_lbl)
 
         self.sub_lbl = QLabel(subtitle)
         self.sub_lbl.setStyleSheet(
-            "color: #64748b; font-size: 9px; background: transparent; border: none;"
+            "color: #94a3b8; font-size: 10px; background: transparent; border: none;"
         )
         self.sub_lbl.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
-        val_row.addWidget(self.sub_lbl, 1)
-        layout.addLayout(val_row)
+        layout.addWidget(self.sub_lbl)
 
     def _apply_style(self) -> None:
         border = "#10b981" if self._active else "#2e3848"
@@ -111,8 +138,8 @@ class _MetricCard(QFrame):
             f"QFrame {{"
             f"  background-color: {bg};"
             f"  border: 1px solid {border};"
-            "  border-radius: 6px;"
-            "}"
+            f"  border-radius: 8px;"
+            f"}}"
             "QFrame:hover {"
             "  background-color: #1e2838;"
             "  border-color: #3d4b61;"
@@ -199,6 +226,7 @@ class AutoProcessTab(QWidget):
     """Tab for Auto-Process (Include/Exclude) batch sorting and BPM audit results."""
 
     folders_changed = Signal(str, str)
+    lexis_site_changed = Signal(str, str)
     run_requested = Signal()
     stop_requested = Signal()
 
@@ -218,7 +246,43 @@ class AutoProcessTab(QWidget):
             "Developer processor log ready — events will appear here..."
         )
         self._log_dialog: _DeveloperProcessorLogDialog | None = None
+
+        self._spinner_idx = 0
+        self._lexis_state = "disconnected"
+        self._connecting_message = "Connecting to Lexis via Chrome CDP..."
+        self._lexis_spinner_timer = QTimer(self)
+        self._lexis_spinner_timer.setInterval(90)
+        self._lexis_spinner_timer.timeout.connect(self._tick_lexis_spinner)
+
+        self._records: list[dict[str, Any]] = []
+        self._elapsed_timer = QTimer(self)
+        self._elapsed_timer.setInterval(1000)
+        self._elapsed_timer.timeout.connect(self._tick_elapsed)
+        self._elapsed_seconds = 0
+        self._processor_worker: ProcessorWorker | None = None
+        self._lexis_worker: LexisConnectWorker | LexisStatusWorker | None = None
+
         self._build_ui()
+        self.set_lexis_state("disconnected")
+
+        # --- Wire up signals -------------------------------------------------
+        self.run_btn.clicked.connect(self._on_run_requested)
+        self.stop_btn.clicked.connect(self._on_stop_requested)
+        self.verify_btn.clicked.connect(self._on_verify_folder)
+        self.open_pdf_btn.clicked.connect(self._open_selected_pdf)
+        self.open_output_btn.clicked.connect(self._open_output_folder)
+        self.exclude_btn.clicked.connect(self._exclude_selected)
+        self.approve_btn.clicked.connect(self._approve_selected)
+        self.filter_combo.currentTextChanged.connect(lambda _t: self._apply_filters())
+        self.search_edit.textChanged.connect(lambda _t: self._apply_filters())
+        self.results_table.itemSelectionChanged.connect(self._on_row_selection_changed)
+
+        self._connect_kpi_card(self.card_total, "ALL")
+        self._connect_kpi_card(self.card_included, "INCLUDED")
+        self._connect_kpi_card(self.card_excluded, "EXCLUDED")
+        self._connect_kpi_card(self.card_needs_review, "NEEDS_REVIEW")
+        self._connect_kpi_card(self.card_cleaned, "CLEANED")
+        self._connect_kpi_card(self.card_sticky, "STICKY_NOTES")
 
     def _build_ui(self) -> None:
         root = QVBoxLayout(self)
@@ -236,6 +300,59 @@ class AutoProcessTab(QWidget):
 
     # --- Left Panel ---------------------------------------------------------
 
+    def _build_green_checkbox_qss(self) -> str:
+        """Return QSS with pixel-identical unchecked and checked green checkbox icons."""
+        tmp = Path(tempfile.gettempdir())
+        unchecked_path = tmp / "bpm_chk_green_unchecked.png"
+        hover_path = tmp / "bpm_chk_green_hover.png"
+        checked_path = tmp / "bpm_chk_green_checked.png"
+
+        def _render_box(path: Path, border: str, fill: QColor, checked: bool = False) -> None:
+            if path.exists():
+                return
+            pix = QPixmap(32, 32)
+            pix.fill(Qt.GlobalColor.transparent)
+            p = QPainter(pix)
+            p.setRenderHint(QPainter.RenderHint.Antialiasing)
+            p.setBrush(fill)
+            p.setPen(QPen(QColor(border), 2.4))
+            p.drawRoundedRect(2, 2, 28, 28, 6, 6)
+            if checked:
+                check_pen = QPen(QColor("#34d399"), 3.6)
+                check_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+                check_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+                p.setPen(check_pen)
+                p.drawLine(8, 16, 14, 22)
+                p.drawLine(14, 22, 24, 10)
+            p.end()
+            pix.save(str(path), "PNG")
+
+        _render_box(unchecked_path, "#475569", QColor("#0f172a"), checked=False)
+        _render_box(hover_path, "#10b981", QColor("#0f172a"), checked=False)
+        _render_box(checked_path, "#10b981", QColor(16, 185, 129, 38), checked=True)
+
+        return (
+            "QCheckBox {"
+            "  color: #e2e8f0;"
+            "  font-size: 12px;"
+            "  spacing: 8px;"
+            "  background: transparent;"
+            "}"
+            "QCheckBox::indicator {"
+            "  width: 16px;"
+            "  height: 16px;"
+            "  border: none;"
+            "  background: transparent;"
+            f"  image: url('{unchecked_path.as_posix()}');"
+            "}"
+            "QCheckBox::indicator:hover {"
+            f"  image: url('{hover_path.as_posix()}');"
+            "}"
+            "QCheckBox::indicator:checked {"
+            f"  image: url('{checked_path.as_posix()}');"
+            "}"
+        )
+
     def _build_left_panel(self) -> QWidget:
         container = QWidget()
         col = QVBoxLayout(container)
@@ -245,7 +362,7 @@ class AutoProcessTab(QWidget):
         control_h = 32
         btn_w = 88
 
-        # 1. Lexis Advance Connection (Chrome CDP)
+        # 1. Lexis Connection (Chrome CDP)
         lexis_card = QFrame()
         lexis_card.setObjectName("PanelFrame")
         ll = QVBoxLayout(lexis_card)
@@ -253,7 +370,7 @@ class AutoProcessTab(QWidget):
         ll.setSpacing(8)
 
         lexis_hdr = QHBoxLayout()
-        sec1 = QLabel("1. Lexis Advance Connection (Chrome CDP)")
+        sec1 = QLabel("1. Lexis Connection (Chrome CDP)")
         sec1.setObjectName("StepGuidePill")
         lexis_hdr.addWidget(sec1)
         lexis_hdr.addStretch(1)
@@ -263,18 +380,56 @@ class AutoProcessTab(QWidget):
         lexis_hdr.addWidget(port_lbl)
 
         self.cdp_port_edit = QLineEdit("9222")
-        self.cdp_port_edit.setFixedSize(56, control_h - 2)
+        self.cdp_port_edit.setReadOnly(True)
+        self.cdp_port_edit.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.cdp_port_edit.setFixedSize(56, control_h - 4)
         self.cdp_port_edit.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.cdp_port_edit.setToolTip("Default Chrome DevTools Protocol (CDP) port (read-only)")
+        self.cdp_port_edit.setStyleSheet(
+            "QLineEdit {"
+            "  background-color: #1a212e;"
+            "  border: 1px solid #2e3848;"
+            "  border-radius: 6px;"
+            "  color: #94a3b8;"
+            "  font-size: 11px;"
+            "  font-weight: 600;"
+            "}"
+        )
         lexis_hdr.addWidget(self.cdp_port_edit)
         ll.addLayout(lexis_hdr)
 
-        self.lexis_status_lbl = QLabel("○  Step 1 Needed: Click '1. Open Lexis Browser' below")
-        self.lexis_status_lbl.setStyleSheet("color: #fbbf24; font-weight: 600; font-size: 11px;")
+        site_row = QHBoxLayout()
+        site_row.setSpacing(8)
+        site_lbl = QLabel("Lexis Site:")
+        site_lbl.setObjectName("SecondaryLabel")
+        site_lbl.setStyleSheet("font-weight: 600; color: #cbd5e1;")
+        site_row.addWidget(site_lbl)
+
+        self.lexis_site_combo = QComboBox()
+        self.lexis_site_combo.addItems(list(LEXIS_SITES.keys()))
+        self.lexis_site_combo.setMinimumHeight(control_h)
+        self.lexis_site_combo.setSizePolicy(
+            QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed
+        )
+        self.lexis_site_combo.currentTextChanged.connect(self._on_lexis_site_changed)
+        site_row.addWidget(self.lexis_site_combo, 1)
+        ll.addLayout(site_row)
+
+        self.lexis_site_hint_lbl = QLabel()
+        self.lexis_site_hint_lbl.setStyleSheet(
+            "color: #94a3b8; font-size: 10px; background: transparent; border: none;"
+        )
+        self.lexis_site_hint_lbl.setWordWrap(True)
+        ll.addWidget(self.lexis_site_hint_lbl)
+        self._apply_lexis_site_hint(self.lexis_site_combo.currentText())
+
+        self.lexis_status_lbl = QLabel()
         self.lexis_status_lbl.setWordWrap(True)
         ll.addWidget(self.lexis_status_lbl)
 
         lexis_hint = QLabel(
-            "Opens a dedicated Chrome window for the scanner (your login stays saved for next time)."
+            "Connects to the selected Lexis site via Chrome CDP "
+            "(your login stays saved for next time)."
         )
         lexis_hint.setObjectName("SecondaryLabel")
         lexis_hint.setWordWrap(True)
@@ -282,15 +437,17 @@ class AutoProcessTab(QWidget):
 
         lexis_btn_row = QHBoxLayout()
         lexis_btn_row.setSpacing(6)
-        self.open_lexis_btn = QPushButton("1. Open Lexis Browser")
+        self.open_lexis_btn = QPushButton("1. Connect to Lexis")
         self.open_lexis_btn.setObjectName("OutlineGreenButton")
         self.open_lexis_btn.setMinimumHeight(control_h)
         self.open_lexis_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_lexis_btn.clicked.connect(self._on_connect_btn_clicked)
         lexis_btn_row.addWidget(self.open_lexis_btn)
 
         self.check_lexis_btn = QPushButton("↻  2. Check Status")
         self.check_lexis_btn.setMinimumHeight(control_h)
         self.check_lexis_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.check_lexis_btn.clicked.connect(self._on_check_status_clicked)
         lexis_btn_row.addWidget(self.check_lexis_btn)
 
         lexis_btn_row.addStretch(1)
@@ -370,42 +527,91 @@ class AutoProcessTab(QWidget):
 
         col.addWidget(batch_card)
 
-        # 3. BPM Rules & Output Options
+        # 3. BPM Rules & Process Options
         rules_card = QFrame()
         rules_card.setObjectName("PanelFrame")
         rl = QVBoxLayout(rules_card)
-        rl.setContentsMargins(14, 12, 14, 12)
+        rl.setContentsMargins(14, 10, 14, 10)
         rl.setSpacing(6)
 
         rules_hdr = QHBoxLayout()
-        sec3 = QLabel("3. BPM Rules & Output Options")
+        rules_hdr.setSpacing(8)
+        sec3 = QLabel("3. BPM Rules & Process Options")
         sec3.setObjectName("StepGuidePill")
         rules_hdr.addWidget(sec3)
         rules_hdr.addStretch(1)
 
-        court_lbl = QLabel("Court (All 50 States):")
+        court_lbl = QLabel("Jurisdiction:")
         court_lbl.setObjectName("SecondaryLabel")
+        court_lbl.setStyleSheet("font-weight: 600; color: #cbd5e1; font-size: 11px;")
         rules_hdr.addWidget(court_lbl)
 
         self.court_mode_combo = QComboBox()
         self.court_mode_combo.addItems(["AUTO", "NY", "KY", "OH"])
-        self.court_mode_combo.setFixedWidth(78)
-        self.court_mode_combo.setMinimumHeight(control_h - 4)
+        self.court_mode_combo.setMinimumWidth(86)
+        self.court_mode_combo.setMaximumWidth(96)
+        self.court_mode_combo.setSizeAdjustPolicy(
+            QComboBox.SizeAdjustPolicy.AdjustToContents
+        )
+        self.court_mode_combo.setFixedHeight(28)
+        self.court_mode_combo.setStyleSheet(
+            "QComboBox {"
+            "  padding: 2px 10px 2px 10px;"
+            "  min-width: 64px;"
+            "}"
+            "QComboBox::drop-down {"
+            "  width: 20px;"
+            "  border: none;"
+            "}"
+        )
+        self.court_mode_combo.setToolTip(
+            "Select the appellate court rule profile (AUTO detects from each PDF)."
+        )
         rules_hdr.addWidget(self.court_mode_combo)
         rl.addLayout(rules_hdr)
 
-        self.chk_delete_appendix = QCheckBox(
-            "Auto-delete sensitive appendix pages & place cleaned PDFs in INCLUDED/"
+        self.chk_lexis_dupla = QCheckBox("Check for Lexis Advance Duplicates (DupLA)")
+        self.chk_lexis_dupla.setChecked(True)
+        self.chk_lexis_dupla.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_lexis_dupla.setToolTip(
+            "Matches docket, court, title, and date via port 9222 before sorting."
         )
+        rl.addWidget(self.chk_lexis_dupla)
+
+        self.chk_delete_appendix = QCheckBox("Auto-Delete Removable Attachment Pages")
         self.chk_delete_appendix.setChecked(True)
+        self.chk_delete_appendix.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_delete_appendix.setToolTip(
+            "Deletes flagged Westlaw, medical, bank, personal-info, photo, and reverse-side scan "
+            "pages from removable appendices/attachments when the brief stays intact."
+        )
         rl.addWidget(self.chk_delete_appendix)
 
-        self.chk_clean_mode = QCheckBox(
-            "Upload-Ready Clean Mode (INCLUDED + EXCLUDED only, no backup clutter)"
+        self.chk_exclude_body = QCheckBox("Exclude Body Violations (Full Address / PII / Illegible)")
+        self.chk_exclude_body.setChecked(True)
+        self.chk_exclude_body.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_exclude_body.setToolTip(
+            "Excludes the entire PDF if prohibited content (full residential address, victim name, "
+            "graphic descriptions, or illegible text) appears in the document body."
         )
+        rl.addWidget(self.chk_exclude_body)
+
+        self.chk_clean_mode = QCheckBox("Upload-Ready Output (Clean Mode)")
         self.chk_clean_mode.setChecked(True)
+        self.chk_clean_mode.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.chk_clean_mode.setToolTip(
+            "Outputs only INCLUDED/ and EXCLUDED/ folders with no extra backup files."
+        )
         rl.addWidget(self.chk_clean_mode)
 
+        chk_style = self._build_green_checkbox_qss()
+        for chk in (
+            self.chk_lexis_dupla,
+            self.chk_delete_appendix,
+            self.chk_exclude_body,
+            self.chk_clean_mode,
+        ):
+            chk.setStyleSheet(chk_style)
 
         col.addWidget(rules_card)
 
@@ -555,69 +761,29 @@ class AutoProcessTab(QWidget):
         )
         hdr.addWidget(title)
         hdr.addStretch(1)
-
-        self.open_output_btn = QPushButton("Open Output")
-        self.open_output_btn.setFixedHeight(30)
-        self.open_output_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.open_output_btn.setStyleSheet(util_btn_style)
-        hdr.addWidget(self.open_output_btn)
-
-        self.batch_report_btn = QPushButton("Batch Report")
-        self.batch_report_btn.setObjectName("OutlineGreenButton")
-        self.batch_report_btn.setFixedHeight(30)
-        self.batch_report_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.batch_report_btn.setStyleSheet(green_outline_style)
-        hdr.addWidget(self.batch_report_btn)
-
-        self.rtf_extractor_btn = QPushButton(".RTF Extractor")
-        self.rtf_extractor_btn.setFixedHeight(30)
-        self.rtf_extractor_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.rtf_extractor_btn.setStyleSheet(util_btn_style)
-        hdr.addWidget(self.rtf_extractor_btn)
-
-        self.bpm_guide_btn = QPushButton("BPM Guide")
-        self.bpm_guide_btn.setFixedHeight(30)
-        self.bpm_guide_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.bpm_guide_btn.setStyleSheet(util_btn_style)
-        hdr.addWidget(self.bpm_guide_btn)
-
-        self.help_btn = QPushButton("?  Help")
-        self.help_btn.setObjectName("OutlineGreenButton")
-        self.help_btn.setFixedHeight(30)
-        self.help_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.help_btn.setStyleSheet(green_outline_style)
-        hdr.addWidget(self.help_btn)
         layout.addLayout(hdr)
 
-        # 2. Equal-width 2x4 KPI metric cards grid
-        cards_grid = QGridLayout()
-        cards_grid.setHorizontalSpacing(10)
-        cards_grid.setVerticalSpacing(10)
-        for c in range(4):
-            cards_grid.setColumnStretch(c, 1)
+        # 2. Single-row equal-width 6 KPI metric cards
+        cards_row = QHBoxLayout()
+        cards_row.setSpacing(10)
 
-        self.card_total = _MetricCard("Total PDFs", "0", "All scanned", "#f8fafc", active=True)
-        self.card_included = _MetricCard("INCLUDED", "0", "In INCLUDED/", "#34d399")
-        self.card_dupla = _MetricCard("DupLA (Lexis)", "0", "In EXCLUDED/", "#fbbf24")
-        self.card_excluded = _MetricCard("Excluded (Other)", "0", "In EXCLUDED/", "#f87171")
-        self.card_needs_review = _MetricCard("Needs Review", "0", "In NEEDS_REVIEW/", "#fbbf24")
-        self.card_ai_review = _MetricCard("AI Review", "0", "In AI_REVIEW/", "#94a3b8")
-        self.card_cleaned = _MetricCard("Cleaned Pages", "0", "Subset w/ deletions", "#34d399")
-        self.card_sticky = _MetricCard("Sticky Notes", "0", "On INCLUDED p.1", "#cbd5e1")
+        self.card_total = _MetricCard("Total PDFs", "0", "All scanned", "#10b981", active=True)
+        self.card_included = _MetricCard("INCLUDED", "0", "In INCLUDED/", "#10b981")
+        self.card_excluded = _MetricCard("EXCLUDED", "0", "In EXCLUDED/", "#ef4444")
+        self.card_needs_review = _MetricCard("NEEDS REVIEW", "0", "In NEEDS_REVIEW/", "#f59e0b")
+        self.card_cleaned = _MetricCard("CLEANED PAGES", "0", "Subset w/ deletions", "#06b6d4")
+        self.card_sticky = _MetricCard("STICKY NOTES", "0", "On INCLUDED p.1", "#a855f7")
 
-        cards = (
+        for card in (
             self.card_total,
             self.card_included,
-            self.card_dupla,
             self.card_excluded,
             self.card_needs_review,
-            self.card_ai_review,
             self.card_cleaned,
             self.card_sticky,
-        )
-        for i, card in enumerate(cards):
-            cards_grid.addWidget(card, i // 4, i % 4)
-        layout.addLayout(cards_grid)
+        ):
+            cards_row.addWidget(card, 1)
+        layout.addLayout(cards_row)
 
         # 3. Clean two-row toolbar: (a) Filter + Search + Count, (b) Row Actions
         toolbar_frame = QFrame()
@@ -644,9 +810,9 @@ class AutoProcessTab(QWidget):
 
         self.filter_combo = QComboBox()
         self.filter_combo.addItems(
-            ["ALL", "INCLUDED", "EXCLUDED", "NEEDS_REVIEW", "AI_REVIEW", "CLEANED"]
+            ["ALL", "INCLUDED", "EXCLUDED", "NEEDS_REVIEW", "CLEANED", "STICKY_NOTES"]
         )
-        self.filter_combo.setMinimumWidth(130)
+        self.filter_combo.setMinimumWidth(140)
         self.filter_combo.setFixedHeight(30)
         filter_row.addWidget(self.filter_combo)
 
@@ -679,7 +845,7 @@ class AutoProcessTab(QWidget):
         filter_row.addWidget(self.pdf_count_label)
         tb.addLayout(filter_row)
 
-        # Row B: Selected row actions (grouped cleanly, no orphan Exclude button)
+        # Row B: Selected row actions (Open Output moved into Quick Review's spot)
         action_row = QHBoxLayout()
         action_row.setSpacing(8)
 
@@ -689,11 +855,11 @@ class AutoProcessTab(QWidget):
         self.open_pdf_btn.setStyleSheet(util_btn_style)
         action_row.addWidget(self.open_pdf_btn)
 
-        self.quick_review_btn = QPushButton("Quick Review")
-        self.quick_review_btn.setFixedHeight(30)
-        self.quick_review_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.quick_review_btn.setStyleSheet(util_btn_style)
-        action_row.addWidget(self.quick_review_btn)
+        self.open_output_btn = QPushButton("Open Output")
+        self.open_output_btn.setFixedHeight(30)
+        self.open_output_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_output_btn.setStyleSheet(util_btn_style)
+        action_row.addWidget(self.open_output_btn)
 
         action_row.addStretch(1)
 
@@ -729,7 +895,7 @@ class AutoProcessTab(QWidget):
 
         layout.addWidget(toolbar_frame)
 
-        # 4. Results table (responsive columns, crisp dark styling)
+        # 4. Results table (responsive columns, full word wrapping, crisp dark styling)
         self.results_table = QTableWidget(0, 3)
         self.results_table.setHorizontalHeaderLabels(
             ["Folder / Action", "Final Filename", "Lexis Cite / Exclusion Reason / Deleted Pages"]
@@ -739,7 +905,11 @@ class AutoProcessTab(QWidget):
         self.results_table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
         self.results_table.setAlternatingRowColors(True)
         self.results_table.setShowGrid(False)
+        self.results_table.setWordWrap(True)
         self.results_table.verticalHeader().setVisible(False)
+        self.results_table.verticalHeader().setSectionResizeMode(
+            QHeaderView.ResizeMode.ResizeToContents
+        )
         self.results_table.setStyleSheet(
             "QTableWidget {"
             "  background-color: #121822;"
@@ -813,6 +983,524 @@ class AutoProcessTab(QWidget):
 
     # --- Handlers -----------------------------------------------------------
 
+    # ------------------------------------------------------------------ Lexis
+
+    def _on_connect_btn_clicked(self) -> None:
+        if self._lexis_worker is not None and self._lexis_worker.isRunning():
+            return
+        self.set_lexis_state("connecting", f"Connecting to {self.lexis_site_short_name()}...")
+        self.append_log(f"Connecting to Lexis ({self.lexis_site_key()}) on port {self.cdp_port_edit.text().strip() or '9222'}", "PROCESSING")
+        port = int(self.cdp_port_edit.text().strip() or "9222")
+        profile = lexis_profile_dir()
+        self._lexis_worker = LexisConnectWorker(
+            port=port,
+            profile_dir=profile,
+            site_url=self.lexis_site_url(),
+            parent=self,
+        )
+        self._lexis_worker.log_message.connect(self.append_log)
+        self._lexis_worker.finished.connect(self._on_lexis_connect_finished)
+        self._lexis_worker.failed.connect(self._on_lexis_connect_failed)
+        self._lexis_worker.start()
+
+    def _on_check_status_clicked(self) -> None:
+        if self._lexis_worker is not None and self._lexis_worker.isRunning():
+            return
+        self.set_lexis_state("connecting", f"Checking {self.lexis_site_short_name()} status...")
+        self.append_log(f"Checking Lexis status on port {self.cdp_port_edit.text().strip() or '9222'}", "PROCESSING")
+        port = int(self.cdp_port_edit.text().strip() or "9222")
+        profile = lexis_profile_dir()
+        self._lexis_worker = LexisStatusWorker(port=port, profile_dir=profile, parent=self)
+        self._lexis_worker.log_message.connect(self.append_log)
+        self._lexis_worker.finished.connect(self._on_lexis_status_finished)
+        self._lexis_worker.failed.connect(self._on_lexis_check_failed)
+        self._lexis_worker.start()
+
+    def _on_lexis_connect_finished(self, state: Any) -> None:
+        from bpm_court_autoscan.include_exclude_process.lexis_status import (
+            LexisState,
+            state_to_message,
+        )
+        st = str(state.value) if hasattr(state, "value") else str(state)
+        connected = st == LexisState.READY.value
+        self.set_lexis_state(
+            "connected" if connected else "error",
+            state_to_message(state) if hasattr(state, "value") else str(state),
+        )
+        self.append_log(f"Lexis connect finished: {st}", "INFO" if connected else "ERROR")
+
+    def _on_lexis_connect_failed(self, error: str) -> None:
+        self.set_lexis_state("error", error)
+        self.append_log(f"Lexis connect failed: {error}", "ERROR")
+
+    def _on_lexis_status_finished(self, state: Any) -> None:
+        from bpm_court_autoscan.include_exclude_process.lexis_status import (
+            LexisState,
+            state_to_message,
+        )
+        st = str(state.value) if hasattr(state, "value") else str(state)
+        self.set_lexis_state(
+            "connected" if st == LexisState.READY.value else "disconnected",
+            state_to_message(state) if hasattr(state, "value") else str(state),
+        )
+        self.append_log(f"Lexis status: {st}", "INFO")
+
+    def _on_lexis_check_failed(self, error: str) -> None:
+        self.set_lexis_state("error", error)
+        self.append_log(f"Lexis status check failed: {error}", "ERROR")
+
+    # ------------------------------------------------------------------ Run / Stop / Verify
+
+    def _tick_elapsed(self) -> None:
+        self._elapsed_seconds += 1
+        mm, ss = divmod(self._elapsed_seconds, 60)
+        self.progress_meta.setText(f"{mm:02d}:{ss:02d}  •  {int(self.progress_bar.value())}%")
+
+    def _resolve_output_root(self) -> tuple[str, str | None]:
+        """Resolve the processed output root and a possible error message."""
+        collected = self.collected_dir()
+        if not collected or not Path(collected).is_dir():
+            return "", "Collected Documents folder is not set or does not exist."
+        mode_text = self.processed_dir()
+        if mode_text == "Safe Copy -> Auto-create <collected>_PROCESSED" or mode_text.startswith("Safe Copy"):
+            # Prefer combo index 0 for Safe Copy; fall back to prefix for legacy text.
+            root = Path(collected).parent / f"{Path(collected).name}_PROCESSED"
+            return str(root), None
+        if mode_text.startswith("Sort In-Place"):
+            return collected, None
+        # Custom directory chosen via browse_processed_btn.
+        custom = Path(mode_text)
+        if custom.is_dir():
+            return str(custom), None
+        return str(custom), f"Output folder does not exist: {custom}"
+
+    def _on_run_requested(self) -> None:
+        if self._processor_worker is not None and self._processor_worker.isRunning():
+            return
+        collected = self.collected_dir()
+        if not collected or not Path(collected).is_dir():
+            QMessageBox.warning(
+                self,
+                "Run Auto-Process",
+                "Please select a valid Collected Documents folder first.",
+            )
+            return
+        pdfs = list(Path(collected).rglob("*.pdf"))
+        if not pdfs:
+            QMessageBox.warning(
+                self,
+                "Run Auto-Process",
+                "No PDFs found in the selected Collected Documents folder.",
+            )
+            return
+
+        root, err = self._resolve_output_root()
+        if err:
+            QMessageBox.warning(self, "Run Auto-Process", err)
+            return
+
+        self._records.clear()
+        self.results_table.setRowCount(0)
+        self._update_kpi_cards()
+        self._apply_filters()
+
+        self.run_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+        self.progress_bar.setValue(0)
+        self.progress_label.setText("Running Auto-Process...")
+        self._elapsed_seconds = 0
+        self.progress_meta.setText("00:00  •  0%")
+        self._elapsed_timer.start()
+
+        mode_text = self.processed_dir()
+        if mode_text.startswith("Sort In-Place"):
+            mode = "sort_in_place"
+        elif mode_text.startswith("Safe Copy"):
+            mode = "safe_copy"
+        else:
+            # Custom folder chosen → treat as safe copy into that folder's resolved root.
+            mode = "safe_copy"
+        self._processor_worker = ProcessorWorker(
+            collected_dir=collected,
+            mode=mode,
+            court_mode=self.court_mode_combo.currentText(),
+            delete_appendix=self.chk_delete_appendix.isChecked(),
+            clean_mode=self.chk_clean_mode.isChecked(),
+            enable_lexis_dupla=self.chk_lexis_dupla.isChecked(),
+            lexis_port=int(self.cdp_port_edit.text().strip() or "9222"),
+            parent=self,
+        )
+        self._processor_worker.progress.connect(self._on_processor_progress)
+        self._processor_worker.log.connect(self.append_log)
+        self._processor_worker.item_processed.connect(self._on_processor_item)
+        self._processor_worker.finished.connect(self._on_processor_finished)
+        self._processor_worker.failed.connect(self._on_processor_failed)
+        self._processor_worker.start()
+        self.append_log(f"Auto-Process started: {len(pdfs)} PDF(s), mode={mode}, court={self.court_mode_combo.currentText()}", "PROCESSING")
+
+    def _on_stop_requested(self) -> None:
+        if self._processor_worker is not None and self._processor_worker.isRunning():
+            self._processor_worker.request_stop()
+            self.append_log("Stop requested — finishing current PDF, then halting.", "WARNING")
+        if self._lexis_worker is not None and self._lexis_worker.isRunning():
+            self._lexis_worker.request_stop()
+
+    def _on_verify_folder(self) -> None:
+        root, err = self._resolve_output_root()
+        if err or not Path(root).is_dir():
+            QMessageBox.warning(
+                self,
+                "Verify Folder",
+                err or f"Output folder does not exist: {root}",
+            )
+            return
+        self.append_log(f"Verifying output folder: {root}", "PROCESSING")
+        try:
+            verification = verify_output_folder(root, chk_clean_mode=self.chk_clean_mode.isChecked())
+        except Exception as exc:  # noqa: BLE001
+            self.append_log(f"Verification error: {type(exc).__name__}: {exc}", "ERROR")
+            return
+        metrics = verification.get("metrics", {})
+        self.card_total.set_value(str(metrics.get("total", 0)))
+        self.card_included.set_value(str(metrics.get("included", 0)))
+        self.card_excluded.set_value(str(metrics.get("excluded", 0)))
+        self.card_needs_review.set_value(str(metrics.get("needs_review", 0)))
+        self.card_cleaned.set_value(str(metrics.get("cleaned", 0)))
+        self.card_sticky.set_value(str(metrics.get("sticky", 0)))
+        self.pdf_count_label.setText(str(verification.get("total_pdfs", 0)))
+        checks = verification.get("checks", [])
+        failed = [c for c in checks if not c[1]]
+        if verification["ok"]:
+            self.append_log(f"Verification PASSED: {verification.get('total_pdfs', 0)} PDFs reconcile.", "SUCCESS")
+        else:
+            self.append_log(f"Verification found {len(failed)} issue(s):", "WARNING")
+            for check_id, _ok, detail in failed[:5]:
+                self.append_log(f"  - {check_id}: {detail}", "WARNING")
+
+    def _on_processor_progress(self, current: int, total: int, _status: str) -> None:
+        pct = int(current / total * 100) if total else 0
+        self.progress_bar.setValue(pct)
+        self.progress_meta.setText(f"{self._elapsed_seconds // 60:02d}:{self._elapsed_seconds % 60:02d}  •  {pct}%")
+
+    def _on_processor_log(self, message: str, level: str) -> None:
+        self.append_log(message, level)
+
+    def _on_processor_item(self, record: dict[str, Any]) -> None:
+        self._records.append(record)
+        self._add_result_row(record)
+        self._update_kpi_cards()
+        self._apply_filters()
+
+    def _on_processor_finished(self, report: dict[str, Any]) -> None:
+        self._elapsed_timer.stop()
+        self.run_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+        stopped = bool(report.get("stopped_early"))
+        if stopped:
+            self.progress_label.setText("Stopped early — partial results shown.")
+            self.append_log("Auto-Process stopped early (user requested stop).", "WARNING")
+        else:
+            self.progress_bar.setValue(100)
+            self.progress_label.setText("Auto-Process complete.")
+            self.append_log("Auto-Process complete.", "SUCCESS")
+        metrics = report.get("metrics", {})
+        self.pdf_count_label.setText(str(metrics.get("total", 0)))
+        self._refresh_results_table()
+        self._update_kpi_cards()
+        self._apply_filters()
+        self._processor_worker = None
+
+    def _on_processor_failed(self, error: str) -> None:
+        self._elapsed_timer.stop()
+        self.run_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+        self.progress_label.setText("Auto-Process failed.")
+        self.append_log(f"Auto-Process failed: {error}", "ERROR")
+        self._processor_worker = None
+
+    # ------------------------------------------------------------------ KPI cards, filter, search, table
+
+    def _connect_kpi_card(self, card: _MetricCard, category: str) -> None:
+        def _handler(_event: Any) -> None:
+            self._set_active_kpi(category)
+            self.filter_combo.setCurrentText(category.upper())
+            self._apply_filters()
+        card.mousePressEvent = _handler  # type: ignore[method-assign]
+
+    def _set_active_kpi(self, category: str) -> None:
+        for card, cat in (
+            (self.card_total, "ALL"),
+            (self.card_included, "INCLUDED"),
+            (self.card_excluded, "EXCLUDED"),
+            (self.card_needs_review, "NEEDS_REVIEW"),
+            (self.card_cleaned, "CLEANED"),
+            (self.card_sticky, "STICKY_NOTES"),
+        ):
+            card.set_active(cat == category)
+
+    def _update_kpi_cards(self) -> None:
+        metrics = {
+            "total": len(self._records),
+            "included": 0,
+            "excluded": 0,
+            "needs_review": 0,
+            "cleaned": 0,
+            "sticky": 0,
+        }
+        for r in self._records:
+            cat = (r.get("category") or "").upper()
+            reason = (r.get("reason") or "").lower()
+            if cat == "INCLUDED":
+                metrics["included"] += 1
+            elif cat == "EXCLUDED":
+                if "duplicate" in reason or "consolidated" in reason:
+                    pass  # counted as dupla below
+                else:
+                    metrics["excluded"] += 1
+            elif cat == "NEEDS_REVIEW":
+                metrics["needs_review"] += 1
+            if r.get("deleted_pages") or r.get("deleted_range"):
+                metrics["cleaned"] += 1
+            if r.get("sticky_notes"):
+                metrics["sticky"] += 1
+        self.card_total.set_value(str(metrics["total"]))
+        self.card_included.set_value(str(metrics["included"]))
+        self.card_excluded.set_value(str(metrics["excluded"]))
+        self.card_needs_review.set_value(str(metrics["needs_review"]))
+        self.card_cleaned.set_value(str(metrics["cleaned"]))
+        self.card_sticky.set_value(str(metrics["sticky"]))
+
+    def _add_result_row(self, record: dict[str, Any]) -> None:
+        row = self.results_table.rowCount()
+        self.results_table.insertRow(row)
+        folder = record.get("category", "UNKNOWN")
+        reason = record.get("reason", "")
+        deleted = record.get("deleted_range", "")
+        if deleted:
+            reason = f"{reason} | {deleted}".strip(" |")
+        items = [
+            QLabel(folder),
+            QLabel(record.get("final_name", "")),
+            QLabel(reason),
+        ]
+        self.results_table.setCellWidget(row, 0, items[0])
+        self.results_table.setItem(row, 0, QTableWidgetItem(folder))  # hidden sort key
+        self.results_table.setItem(row, 1, QTableWidgetItem(record.get("final_name", "")))
+        self.results_table.setItem(row, 2, QTableWidgetItem(reason))
+        # Store the record on the row for later actions.
+        self.results_table.item(row, 1).setData(Qt.ItemDataRole.UserRole, record)
+
+    def _refresh_results_table(self) -> None:
+        self.results_table.setRowCount(0)
+        for record in self._records:
+            self._add_result_row(record)
+
+    def _apply_filters(self) -> None:
+        category = self.filter_combo.currentText().upper()
+        query = self.search_edit.text().strip().lower()
+        visible = 0
+        for row in range(self.results_table.rowCount()):
+            record = self.results_table.item(row, 1).data(Qt.ItemDataRole.UserRole) or {}
+            cat = (record.get("category") or "").upper()
+            haystack = " ".join(
+                str(record.get(k, "")) for k in ("final_name", "reason", "docket", "court", "date")
+            ).lower()
+            show = True
+            if category != "ALL":
+                if category == "CLEANED":
+                    show = bool(record.get("deleted_pages") or record.get("deleted_range"))
+                elif category == "STICKY_NOTES":
+                    show = bool(record.get("sticky_notes"))
+                else:
+                    show = cat == category
+            if show and query:
+                show = query in haystack
+            self.results_table.setRowHidden(row, not show)
+            if show:
+                visible += 1
+        total = self.results_table.rowCount()
+        self.pdf_count_label.setText(f"{visible} PDFs" if visible == total else f"{visible} / {total} PDFs")
+
+    def _on_row_selection_changed(self) -> None:
+        has_selection = bool(self.results_table.selectionModel().selectedRows())
+        self.open_pdf_btn.setEnabled(has_selection)
+        self.exclude_btn.setEnabled(has_selection)
+        self.approve_btn.setEnabled(has_selection)
+        self._update_detail_box()
+
+    # ------------------------------------------------------------------ Table actions
+
+    def _selected_record(self) -> dict[str, Any] | None:
+        rows = self.results_table.selectionModel().selectedRows()
+        if not rows:
+            return None
+        row = rows[0].row()
+        return self.results_table.item(row, 1).data(Qt.ItemDataRole.UserRole) or {}
+
+    def _open_selected_pdf(self) -> None:
+        record = self._selected_record()
+        if not record:
+            return
+        path = Path(record.get("dst", "") or record.get("src", ""))
+        if not path.is_file():
+            QMessageBox.warning(self, "Open PDF", "The PDF file could not be found on disk.")
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(path)))
+
+    def _open_output_folder(self) -> None:
+        root, err = self._resolve_output_root()
+        if err or not Path(root).is_dir():
+            if not err:
+                Path(root).mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(root))
+            return
+        QDesktopServices.openUrl(QUrl.fromLocalFile(root))
+
+    def _prompt_exclusion_reason(self) -> str | None:
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Exclude PDF")
+        dlg.setMinimumWidth(420)
+        layout = QVBoxLayout(dlg)
+        lbl = QLabel("Enter a reason for excluding this PDF:")
+        lbl.setStyleSheet("color: #cbd5e1; font-size: 11px;")
+        layout.addWidget(lbl)
+        edit = QLineEdit()
+        edit.setPlaceholderText("e.g. Not a brief, duplicate, etc.")
+        edit.setStyleSheet(
+            "QLineEdit {"
+            "  background-color: #1a212e;"
+            "  border: 1px solid #2e3848;"
+            "  border-radius: 6px;"
+            "  color: #e2e8f0;"
+            "  padding: 6px 10px;"
+            "}"
+        )
+        layout.addWidget(edit)
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        cancel_btn.clicked.connect(dlg.reject)
+        ok_btn = QPushButton("Exclude")
+        ok_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        ok_btn.setDefault(True)
+        ok_btn.clicked.connect(dlg.accept)
+        btn_row.addStretch(1)
+        btn_row.addWidget(cancel_btn)
+        btn_row.addWidget(ok_btn)
+        layout.addLayout(btn_row)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return None
+        return edit.text().strip() or "excluded"
+
+    def _move_selected_to_category(self, target_category: str) -> None:
+        record = self._selected_record()
+        if not record:
+            return
+        root, err = self._resolve_output_root()
+        if err or not Path(root).is_dir():
+            QMessageBox.warning(self, "Move PDF", err or f"Output folder does not exist: {root}")
+            return
+        src = Path(record.get("dst", "") or record.get("src", ""))
+        if not src.is_file():
+            QMessageBox.warning(self, "Move PDF", "The source PDF could not be found on disk.")
+            return
+        reason = record.get("reason", "")
+        if target_category == "EXCLUDED":
+            reason = self._prompt_exclusion_reason() or reason
+        new_dst = move_between_categories(src, target_category, Path(root))
+        if new_dst is None:
+            QMessageBox.warning(self, "Move PDF", f"Failed to move the PDF to {target_category}.")
+            return
+        record["dst"] = str(new_dst)
+        record["category"] = target_category
+        record["final_name"] = new_dst.name
+        if target_category == "EXCLUDED":
+            record["reason"] = reason
+        self._refresh_results_table()
+        self._apply_filters()
+        self._update_kpi_cards()
+        self.append_log(f"Moved {src.name} → {target_category}/", "INFO")
+
+    def _exclude_selected(self) -> None:
+        self._move_selected_to_category("EXCLUDED")
+
+    def _approve_selected(self) -> None:
+        self._move_selected_to_category("INCLUDED")
+
+    # ------------------------------------------------------------------ Lexis helpers (restored from original UI)
+
+    def _tick_lexis_spinner(self) -> None:
+        self._spinner_idx = (self._spinner_idx + 1) % len(_SPINNER_FRAMES)
+        frame = _SPINNER_FRAMES[self._spinner_idx]
+        self.lexis_status_lbl.setText(f"{frame}  {self._connecting_message}")
+
+    def lexis_state(self) -> str:
+        return self._lexis_state
+
+    def set_lexis_state(self, state: str, message: str | None = None) -> None:
+        """Update the Lexis CDP connection status color, text, button, and spinner.
+
+        state: 'disconnected' | 'connecting' | 'connected' | 'error'
+        """
+        st = state.lower()
+        self._lexis_state = st
+        if st == "connecting":
+            self._connecting_message = message or "Connecting to Lexis via Chrome CDP..."
+            self.lexis_status_lbl.setStyleSheet(
+                "color: #38bdf8; font-weight: 600; font-size: 11px; background: transparent;"
+            )
+            self._tick_lexis_spinner()
+            if not self._lexis_spinner_timer.isActive():
+                self._lexis_spinner_timer.start()
+            self.open_lexis_btn.setEnabled(False)
+            self.open_lexis_btn.setText("Connecting...")
+            self.check_lexis_btn.setEnabled(False)
+            return
+
+        self._lexis_spinner_timer.stop()
+        self.open_lexis_btn.setEnabled(True)
+        self.check_lexis_btn.setEnabled(True)
+
+        if st == "connected":
+            msg = message or f"Connected to {self.lexis_site_short_name()} via Chrome CDP"
+            self.lexis_status_lbl.setStyleSheet(
+                "color: #34d399; font-weight: 600; font-size: 11px; background: transparent;"
+            )
+            self.lexis_status_lbl.setText(f"●  {msg}")
+            self.open_lexis_btn.setText("↻  Reconnect")
+        elif st == "error":
+            msg = message or "Connection failed — check port and try again"
+            self.lexis_status_lbl.setStyleSheet(
+                "color: #f87171; font-weight: 600; font-size: 11px; background: transparent;"
+            )
+            self.lexis_status_lbl.setText(f"●  {msg}")
+            self.open_lexis_btn.setText("1. Connect to Lexis")
+        else:
+            msg = message or "Not connected — click '1. Connect to Lexis' below"
+            self.lexis_status_lbl.setStyleSheet(
+                "color: #fbbf24; font-weight: 600; font-size: 11px; background: transparent;"
+            )
+            self.lexis_status_lbl.setText(f"○  {msg}")
+            self.open_lexis_btn.setText("1. Connect to Lexis")
+
+    def _apply_lexis_site_hint(self, label: str) -> None:
+        entry = LEXIS_SITES.get(label)
+        if not entry:
+            self.lexis_site_hint_lbl.clear()
+            self.lexis_site_combo.setToolTip("")
+            return
+        self.lexis_site_hint_lbl.setText(entry["hint"])
+        self.lexis_site_combo.setToolTip(f"{entry['url']}\n{entry['hint']}")
+
+    def _on_lexis_site_changed(self, label: str) -> None:
+        self._apply_lexis_site_hint(label)
+        url = self.lexis_site_url()
+        self.lexis_site_changed.emit(label, url)
+        self.append_log(f"Lexis site switched to: {label} ({url})", "INFO")
+        if self._on_status:
+            self._on_status(f"Lexis site set to: {label}")
+
     def _open_log_dialog(self) -> None:
         if self._log_dialog is None:
             self._log_dialog = _DeveloperProcessorLogDialog(self.processor_log, parent=self)
@@ -876,6 +1564,17 @@ class AutoProcessTab(QWidget):
             if p
         ]
         self.detail_body.setText(" — ".join(parts))
+
+    def lexis_site_short_name(self) -> str:
+        return "Lexis+" if self.lexis_site_key() == "lexis_plus" else "Lexis Advance"
+
+    def lexis_site_key(self) -> str:
+        entry = LEXIS_SITES.get(self.lexis_site_combo.currentText())
+        return entry["key"] if entry else "lexis_plus"
+
+    def lexis_site_url(self) -> str:
+        entry = LEXIS_SITES.get(self.lexis_site_combo.currentText())
+        return entry["url"] if entry else "https://plus.lexis.com/zhome/"
 
     def collected_dir(self) -> str:
         return self.collected_dir_combo.currentText().strip()

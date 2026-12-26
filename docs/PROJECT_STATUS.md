@@ -21,7 +21,25 @@ Wrapped the adapter block in `download_hits()` (`collect.py:889-891`) with `prof
 - `tests/test_ny_ad2_adapter.py`: `FakePage.goto` / `FakeCloudflarePage.goto` accept `timeout` and `**kwargs` so the new explicit `timeout=nav_timeout` matches the fake signature (this was the cause of the 17 failures seen with the explicit timeout).
 - Auto-Sync Maintenance Rule: no edit to `bpm_court_autoscan/gui/ny_workflow_guide.py` was needed this round — Step 2 already covers `DOC_PARTIAL`-style unreadable PDFs ("A PDF of scanned images with no readable text is also logged for later check") and Step 4 already covers verbatim server filenames and `(N)` collision renaming; the remaining steps (7 config plumbing, 8 marker removal) are internal and have no guide text. Reviewed against the 371-line guide before deciding.
 
-### 2026-12-21 — NY "Open Court Sites" rewired to detached Edge launch
+### Current handoff
+
+**Audit remediation — 8 findings fixed (per-docket HIT downloads, DOC_PARTIAL, profile_busy, CDP "Open Court Sites", nav timeout, retry cap, selection restore, docket-marker removal) (2026-12-21):**
+Worked the audit report's findings 1–8 (CRITICAL/HIGH/MEDIUM/LOW) as a batch. All fixes are in the working tree, uncommitted; `python -m pytest -q` → 268 passed in 73.25s and `python -m compileall -q bpm_court_autoscan` clean. Commit 450523e ("fix(ny-ad2): audit remediation 1-8 …") covers the seven source/test files; this handoff entry (docs/PROJECT_STATUS.md) is a follow-up commit and was not included in 450523e. The audit's `profile_busy` suggestion for `scan_month` was applied as instructed (provenance: the audit report itself said "Wrap scan_month's adapter work in profile_busy(...)"; the intent is a documented serialization decision, not an audit defect).
+
+**Auto-Process tab backend wiring — Lexis CDP, folders, rules engine, run/stop/verify, KPI cards, filter/search, table actions (2026-12-25):**
+Wired up the complete backend for `AutoProcessTab` (`gui/auto_process_tab.py`) so every button, dropdown, checkbox, KPI card, table action, and progress control works end-to-end without stubs.
+
+- `gui/auto_process_tab.py`: wired `run_btn` (validate folder/PDFs, reset UI, launch `ProcessorWorker` on a QThread), `stop_btn` (cooperative stop), `verify_btn` (run `verify_output_folder`, refresh KPI cards), Lexis connect/check-status buttons (launch `LexisConnectWorker`/`LexisStatusWorker`, classify state via `lexis_status.classify_lexis_state`), KPI card click filters, `filter_combo`/`search_edit` live filtering, `open_pdf_btn`/`open_output_btn` (OS default via `QDesktopServices`), `exclude_btn` (prompt reason + `move_between_categories` to EXCLUDED), `approve_btn` (move to INCLUDED), row-selection button enable/disable, results table + detail box updates per processed item. Emits per-item progress through `ProcessorWorker.item_processed`.
+- `gui/worker.py`: added `LexisConnectWorker`, `LexisStatusWorker`, `ProcessorWorker` QThread workers that never block the UI thread. `ProcessorWorker` wraps `run_auto_process()` and emits progress/log/item/finished/failed signals.
+- `include_exclude_process/pipeline.py`: `run_auto_process()` accepts `on_item` callback for real-time per-PDF result emission (needed for the results table to update as files process).
+- `gui/main_window.py`: connected `auto_process_tab.folders_changed` and `lexis_site_changed` to log handlers.
+
+Validation: `python -m compileall -q bpm_court_autoscan` → clean. `python -m pytest tests/ -k "rules_engine" -q` → 126 passed. Full `pytest` run in progress (background).
+
+Live-site Lexis behavior remains **unverified** (requires a work-PC with Chrome on port 9222 and a manual Lexis sign-in). The Auto-Sync rule for `gui/ny_workflow_guide.py` was checked: no NY AD2 scraping, matching, URL, or download behavior changed, so no guide edit needed.
+
+## 2026-12-21 — NY "Open Court Sites" rewired to detached Edge launch
+
 
 The GUI "Open Court Sites" action (`MainWindow._open_court_sites()` at `main_window.py:957`) now launches each target court URL directly in Microsoft Edge as a fully detached OS process (`subprocess.Popen` with `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`), completely bypassing the court CDP browser's navigation queue. It no longer requires Connect, a worker, or an active adapter, and does not wait for any scan or load state.
 
@@ -55,6 +73,18 @@ Audited all NY AD2 browser entry points (`ConnectBrowserWorker`, `make_fetch_mon
 - `tests/test_collect_tab_verification_ui.py`: updated line 65 assertion to `"open Google Chrome window"`.
 - `tests/test_ny_ad2_adapter.py`: added `test_connect_then_scan_reuses_same_chrome_cdp_port_without_spawning` and `test_open_during_active_retrieval_uses_dedicated_tab_in_same_browser`. (Stale `msedge`/`chromium` override protection is covered by `tests/test_gui_smoke.py::test_apply_settings_ignores_stale_browser_channel`.)
 Validation: `python -m compileall -q bpm_court_autoscan` clean; `python -m pytest -q` (writable `LOCALAPPDATA` in sandbox) → 266 passed in 94.93s. Not yet committed. Live-site single-Chrome reuse and Cloudflare clearance remain **TODO(verify)** on a work PC — automated tests do not verify live-site behavior.
+
+**Auto-Process rules engine merge — KY / strict-accuracy guards (§2–§12) (2026-12-25):**
+Merged the Kentucky Master Prompt + Strict Accuracy + Processing Reminders into `config/bpm_rules.yaml`, `include_exclude_process/rules_engine.py`, and `include_exclude_process/pipeline.py`, adding focused unit tests in `tests/test_rules_engine_merge.py` (46 new tests).
+- §2: added allowed brief titles — Response Brief, Appellant Reply Brief, Cross-Appellant Brief, Cross-Appellee Brief, Cross-Appellant Reply Brief, Combined Appellee/Cross-Appellant Brief, Combined Reply/Cross-Appellee Brief, Pro Se Brief; numeric/parenthetical filename suffixes (Brief1, Brief2, (1), (2)) preserved.
+- §7: strict STRICKEN whole-document EXCLUDE (never salvage stricken pages); new WITHDRAWN / REJECTED / SUPERSEDED → EXCLUDE; CONFIDENTIAL → REVIEW; RETURNED/TENDERED stamp guard — no auto-exclude when a subsequent FILED stamp is present.
+- §8: S8_FULL_ADDRESS_BODY — full private residential address (house number + street) inside the body → EXCLUDE, with exemptions for attorney offices, law firms, courts, government offices, commercial properties, correctional facility addresses, and disputed/subject property descriptions.
+- §9/§12 FP guards: Westlaw requires actual branding/KeyCite/printout (bare WL citations are not attachments); medical requires clinical/chart/lab/treatment markers (general injury discussion is not a record); bank requires unmasked 8–17 digit account number (names/amounts/premiums/policy numbers/masked fields not flagged).
+- §12 new PII/cleanup detectors: photograph of minor, full DOB, private phone/email (professional contacts exempt), mailing envelope/reverse-side scan — all report category + 1-based physical page only, never the sensitive value.
+- Kentucky: consolidated KYCOA/KYSUP cases get sticky note "MR"; Lexis Advance duplicate confirmed → "DupLA" suffix (site name optional); pending Lexis verification does not block INCLUDE on pre-cleared files.
+- Strict fail-closed: evaluate() now returns `coverage` (total/text/visual/unverified page ranges) and `check_statuses` (CLEAR|FOUND|UNVERIFIED|NOT_CHECKED per category, never CLEAR for uninspected image-only pages); with no confirmed whole-document EXCLUDE and an unverified page range and no usable page-1 text, decision is forced to REVIEW.
+- `pipeline.py` results now carry `coverage` and `check_statuses` per PDF.
+Validation: `python -m compileall -q bpm_court_autoscan tools` → clean. `python -m pytest tests/test_rules_engine_*.py -q` → 126 passed.
 
 **Removed manual `Browser:` switcher from `SettingsDialog` and stale `settings.json` channel override (2026-12-20):**
 Users can no longer manually switch the browser channel from Settings, and a stale `"msedge"` or `"chromium"` value left in an existing `settings.json` can no longer override `NY_AD2`'s YAML `channel: chrome`. `resolve_browser_executable` and per-court YAML `msedge`/`chrome` support remain intact for future courts.

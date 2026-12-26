@@ -21,9 +21,8 @@ Collection only. Processing (Auto-Process) is a separate tool. Do not add it.
 
 - Spec: `docs/notes/BPM_COURT_AUTOSCAN_RECREATION_PROMPT_v3.md`. This is the authoritative requirements document. If this file and the spec disagree, the spec wins. Ask before changing behavior the spec defines.
 - Job aid: `docs/workflow_guide/NY Supreme - 2nd Dept Manual Download Job Aid.docx`.
-- Current handoff and change history: `docs/PROJECT_STATUS.md`. Read its Current
-  handoff and newest entry before work, then update it at the end of every task
-  according to `AGENTS.md`.
+- Rules engine: `docs/superpowers/specs/2026-12-25-bpm-job-aid-rules-engine-design.md` (new in this session — section-tagged §1–§12 rule engine for Auto-Process Include/Exclude, with `config/bpm_rules.yaml`, `rules_engine.py`, and 53 unit tests). Current handoff and change history: `docs/PROJECT_STATUS.md`.
+- Lexis DupLa rules: `docs/LEXIS_DUPLA_RULES.md` (source of truth for Lexis Advance duplicate-checking logic, filter gates, search sequences, 5-field matching, and naming conventions; includes the **Fast & Reliable Browser Automation Priority** section).
 
 ## Non-negotiable rules
 
