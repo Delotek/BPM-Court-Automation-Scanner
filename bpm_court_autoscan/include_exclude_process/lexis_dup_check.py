@@ -398,6 +398,87 @@ def _all_dates(text: str | None) -> list[str]:
     return out
 
 
+# Date source labels (per the filing-stamp taxonomy).
+_SRC_OFFICIAL = "official_filing_date"
+_SRC_FILED = "filed_stamp"           # FILED / ENTERED / RECEIVED / STAMPED
+_SRC_EFILING = "efiling_stamp"       # E-FILED / ELECTRONICALLY FILED / top "Filed:" banner
+_SRC_TENDERED = "tendered_stamp"     # TENDERED
+_SRC_COS = "certificate_of_service"  # CERTIFICATE OF SERVICE / SERVED / MAILED
+_SRC_SIG = "signature_date"          # dated signature line
+
+# Ordered source rules. Each (pattern, label) is matched over the text; the
+# FIRST match wins per date so the most specific source label is attached.
+_DATE_SOURCE_RULES: list[tuple[str, str]] = [
+    (r"\bTENDERED\b[:\s]*\n?\s*((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}|\d{1,2}/\d{1,2}/\d{2,4}|\d{4}-\d{1,2}-\d{1,2})", _SRC_TENDERED),
+    (r"\bCERTIFICATE\s+OF\s+SERVICE\b", _SRC_COS),
+    (r"\bSERVED\b[:\s]*\n?\s*((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}|\d{1,2}/\d{1,2}/\d{2,4}|\d{4}-\d{1,2}-\d{1,2})", _SRC_COS),
+    (r"\bMAILED\b[:\s]*\n?\s*((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}|\d{1,2}/\d{1,2}/\d{2,4}|\d{4}-\d{1,2}-\d{1,2})", _SRC_COS),
+    (r"\bE-?FILED\b|\bELECTRONICALLY\s+FILED\b", _SRC_EFILING),
+    (r"\b(?:FILED|ENTERED|RECEIVED|STAMPED)\b", _SRC_FILED),
+    (r"\b(?:official\s+filing|filed\s+on|filed)\b", _SRC_EFILING),
+]
+
+# Signatures: a date adjacent to "/s/ Name" or "Respectfully submitted" lines.
+_SIG_DATE_RE = re.compile(
+    r"(?:Respectfully\s+submitted|/(?:s|Signature))\s*\n?[^\n]*?\n?\s*((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}|\d{1,2}/\d{1,2}/\d{2,4}|\d{4}-\d{1,2}-\d{1,2})",
+    re.I | re.S,
+)
+
+
+def _date_candidates(text: str | None) -> list[dict[str, str]]:
+    """Return every date in *text* as {date, source, raw}. Dates are tagged with
+    their filing-stamp source when detectable (filed_stamp / efiling_stamp /
+    tendered_stamp / certificate_of_service / signature_date / official_filing_date);
+    a date is never re-tagged if it already appeared with a specific source.
+
+    Tagging is heuristic and layered: specific stamp keywords first, then a
+    generic date-token pass that falls back to ``official_filing_date`` for
+    unlabeled occurrences so no date is ever dropped."""
+    if not text:
+        return []
+    t = str(text).replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+    found: list[dict[str, str]] = []
+    by_date: dict[str, dict[str, str]] = {}
+
+    def _add(raw: str, source: str) -> None:
+        d = _norm_date(raw)
+        if not d:
+            return
+        entry = by_date.get(d)
+        if entry is None:
+            entry = {"date": d, "source": source, "raw": raw.strip()}
+            by_date[d] = entry
+            found.append(entry)
+        elif _SRC_OFFICIAL not in entry["source"] and entry["source"] == source:
+            pass  # already tagged with this source
+
+    # 1. Source-specific stamp rules (label the date following each keyword).
+    for pat, label in _DATE_SOURCE_RULES:
+        for m in re.finditer(pat, t, re.I | re.S):
+            # The captured group (if any) is the date; otherwise look ahead a little.
+            raw = m.group(1) if m.groups() else m.group(0)
+            _add(raw, label)
+    # 2. Signature dates.
+    for m in _SIG_DATE_RE.finditer(t):
+        _add(m.group(1), _SRC_SIG)
+    # 3. Generic date tokens: label by proximity to a keyword, else official filing.
+    for pat in _DATE_TOKENS:
+        for m in re.finditer(pat, t, re.I):
+            raw = m.group(0)
+            d = _norm_date(raw)
+            if not d:
+                continue
+            if d in by_date:
+                continue
+            # Proximity label: e-filing/FILED keyword within ~40 chars after.
+            window = t[m.end(): m.end() + 60].lower()
+            if "e-filed" in window or "electronically filed" in window:
+                _add(raw, _SRC_EFILING)
+            else:
+                _add(raw, _SRC_OFFICIAL)
+    return found
+
+
 def _date_sets(audit: dict[str, Any], lexis_fields: dict[str, str | None]) -> tuple[set[str], set[str]]:
     """Return (local_date_set, lexis_date_set) of normalized YYYY-MM-DD dates,
     built from ``dates`` lists with a single ``date`` fallback."""
@@ -507,31 +588,132 @@ def _core_match(local: dict[str, Any], lexis: dict[str, str | None]) -> bool:
 _CAPTION_KEYS = ("court", "docket", "parties", "title", "date")
 
 
-def _pymupdf_page1_text(pdf_path: str | Path) -> str:
-    """Return the concatenated text of pages 0–1 of a PDF (in-memory, read-only,
-    closed cleanly). Used by the multi-date extractor to gather every filing
-    date the document carries."""
+def _pymupdf_pages_text(pdf_path: str | Path, page_indices: list[int]) -> str:
+    """Return concatenated text for the given 0-based page indices (in-memory,
+    read-only, closed cleanly). Missing/empty pages contribute nothing."""
     if not _HAVE_PYMUPDF or _pymupdf is None:
         return ""
     doc = None
     try:
         doc = _pymupdf.open(str(pdf_path))
-        text = ""
-        for i in range(min(2, len(doc))):
-            text += doc[i].get_text() + "\n"
-        return text
+        n = len(doc)
+        parts: list[str] = []
+        for i in page_indices:
+            if 0 <= i < n:
+                parts.append(doc[i].get_text() + "\n")
+        return "".join(parts)
+    finally:
+        if doc is not None:
+            doc.close()
+
+
+def _pymupdf_page1_text(pdf_path: str | Path) -> str:
+    """Return the concatenated text of pages 0–1 (first two pages) of a PDF."""
+    return _pymupdf_pages_text(pdf_path, [0, 1])
+
+
+def _pdf_date_source_text(pdf_path: str | Path) -> str:
+    """Return text from the caption pages (0-1) plus the tail/certificate pages
+    (last 2), so filing stamps on the signature/cert-of-service page are found.
+
+    pdfplumber layout/crop fallback is used only when pymupdf is unavailable."""
+    if _HAVE_PYMUPDF and _pymupdf is not None:
+        try:
+            doc = _pymupdf.open(str(pdf_path))
+            try:
+                n = len(doc)
+                idxs = [0, 1]
+                if n > 2:
+                    idxs += [max(0, n - 2), n - 1]
+                idxs = sorted({i for i in idxs if 0 <= i < n})
+                return "".join(doc[i].get_text() + "\n" for i in idxs)
+            finally:
+                doc.close()
+        except Exception:  # noqa: BLE001 - fall through to pdfplumber
+            pass
+    if _HAVE_PDFPLUMBER and _pdfplumber is not None:
+        pdf = None
+        try:
+            pdf = _pdfplumber.open(str(pdf_path))
+            pages = pdf.pages
+            idxs = [0, 1]
+            if len(pages) > 2:
+                idxs += [len(pages) - 2, len(pages) - 1]
+            parts: list[str] = []
+            for i in sorted({i for i in idxs if 0 <= i < len(pages)}):
+                page = pages[i]
+                crop = page.crop((0, 0, page.width, min(page.height, 400)))
+                parts.append(crop.extract_text(layout=True) or "")
+                parts.append("\n")
+            return "".join(parts)
+        finally:
+            if pdf is not None:
+                pdf.close()
+    return ""
+
+
+def _local_pdf_date_candidates(pdf_path: str | Path, *, low_text: bool = False) -> list[dict[str, str]]:
+    """All dated-stamp candidates on the local PDF (caption pages + tail pages),
+    each tagged with its filing-stamp source. Returns [] when no text layer is
+    available and low_text is False; for scanned/low-text PDFs, RapidOCR is
+    invoked (cached singleton) on pages 1-2 only."""
+    if not _HAVE_PYMUPDF and not (_HAVE_RAPIDOCR is not False):
+        pass
+    text = _pdf_date_source_text(pdf_path)
+    if not text and (low_text or _is_scanned_hint(pdf_path)):
+        # Low-text/scanned: OCR pages 1-2 in memory.
+        ocr_text = _rapidocr_page_text(pdf_path, pages=[0, 1])
+        if ocr_text:
+            text = ocr_text
+    return _date_candidates(text)
+
+
+def _is_scanned_hint(pdf_path: str | Path) -> bool:
+    """Cheap heuristic: tiny file with few words on page 1 -> likely scanned."""
+    try:
+        t = _pymupdf_page1_text(pdf_path)
+    except Exception:  # noqa: BLE001
+        return False
+    return len(re.sub(r"\s+", " ", t).strip()) < 120
+
+
+def _rapidocr_page_text(pdf_path: str | Path, pages: list[int]) -> str:
+    """OCR the given pages (0-based) with the cached RapidOCR singleton and
+    return concatenated text. Read-only; the source PDF is never mutated."""
+    ocr = _rapidocr_singleton()
+    if ocr is None or not _HAVE_PYMUPDF or _pymupdf is None:
+        return ""
+    doc = None
+    try:
+        doc = _pymupdf.open(str(pdf_path))
+        parts: list[str] = []
+        for i in pages:
+            if i >= len(doc):
+                continue
+            try:
+                pix = doc[i].get_pixmap(dpi=150)
+            except Exception:  # noqa: BLE001
+                continue
+            img = pix.tobytes("png")
+            result, _ = ocr(img)
+            for line in result or []:
+                piece = line[1] if line and len(line) > 1 else str(line)
+                if isinstance(piece, str):
+                    parts.append(piece + "\n")
+        return "".join(parts)
     finally:
         if doc is not None:
             doc.close()
 
 
 def _local_pdf_dates(pdf_path: str | Path) -> list[str]:
-    """All distinct filing dates carried by the local PDF (pages 0–1), e.g.
-    [2024-08-26, 2025-08-18] for an e-filing/cert-of-service date plus a
+    """All distinct filing dates carried by the local PDF (pages 1-2 + tail),
+    e.g. [2024-08-26, 2025-08-18] for an e-filing/cert-of-service date plus a
     FILED-stamp date. Returns [] when pymupdf is unavailable."""
-    if not _HAVE_PYMUPDF or _pymupdf is None:
+    if not _HAVE_PYMUPDF and _HAVE_RAPIDOCR is False:
         return []
-    return _all_dates(_pymupdf_page1_text(pdf_path))
+    cands = _local_pdf_date_candidates(pdf_path)
+    return [c["date"] for c in cands]
 
 
 def _pymupdf_caption(pdf_path: str | Path) -> dict[str, str | None]:
@@ -1354,7 +1536,6 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
                 outcome = {"outcome": "DUP_LA", "citation": verdict_info["cite"],
                            "reason": f"Duplicate found on Lexis: {verdict_info['cite']} — {verdict_info['reason']}",
                            "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
-                log(f"[LEXIS {i+1}/{total}] Result -> DUP_LA", "SUCCESS")
                 outcomes.append(outcome)
                 try:
                     audit["lexis_outcome"] = outcome.get("outcome")
@@ -1364,11 +1545,12 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
                     audit["lexis_osi_method"] = outcome.get("osi_method")
                 except Exception:
                     pass
-                # route immediately
+                # route immediately — guard against double-routing below
+                audit["_lexis_routed"] = True
                 _route_lexis_outcome(audit, outcome, pending, processed_root, mode, i, total, log)
-                if i < total - 1 and delay_s > 0:
-                    time.sleep(delay_s)
-                continue
+                # break out of the ranked-row loop immediately so we don't click
+                # remaining rows (e.g. sr4) and waste time or emit timeout logs.
+                break
 
             # Score: exact title/date/docket + 5-field + all-yes bonus.
             score = 0
@@ -1458,6 +1640,13 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
                     outcome = {"outcome": "NEEDS_REVIEW", "citation": cite, "reason": "Partial/missing 5-field match — manual review", "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
 
         # Emit: [LEXIS i/N] Result -> <DUP_LA | EXCLUDE_CONSOLIDATED | NEEDS_REVIEW | INCLUDED | NEEDS_REVIEW_OCR>
+        # Guard: if this audit was already routed inside the ranked-rows loop
+        # (e.g. DUP_LA exact match), skip the post-loop Result log and routing.
+        if audit.get("_lexis_routed"):
+            audit.pop("_lexis_routed", None)
+            if i < total - 1 and delay_s > 0:
+                time.sleep(delay_s)
+            continue
         outcome_key = outcome.get("outcome")
         reason = outcome.get("reason", "")
         # Ensure NEEDS_REVIEW_OCR for low-text/flagged PDFs is reflected
@@ -1479,6 +1668,14 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
         # Immediate per-file routing into EXCLUDED/ / NEEDS REVIEW/.
         # Leave INCLUDED / NO_MATCH unrouted so Pass 3 (pipeline.py) runs
         # Gates 2–4 (appendix cleaning, body violations, metadata/sticky notes).
+        # Guard: if this audit was already routed inside the ranked-rows loop
+        # (e.g. DUP_LA exact match), skip the post-loop routing to avoid
+        # double-writing the file.
+        if audit.get("_lexis_routed"):
+            audit.pop("_lexis_routed", None)
+            if i < total - 1 and delay_s > 0:
+                time.sleep(delay_s)
+            continue
         outcome_key = outcome.get("outcome")
         cite = outcome.get("citation")
         src_path = None

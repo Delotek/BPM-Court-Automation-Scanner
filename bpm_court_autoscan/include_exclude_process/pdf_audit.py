@@ -74,10 +74,15 @@ def _norm_date(d: str | None) -> str | None:
     if not d:
         return None
     s = str(d).strip()
-    m = re.match(r"^(\d{1,2})/(\d{1,2})/(\d{4})$", s)
+    m = re.match(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$", s)
     if m:
         mo, dy, yr = int(m.group(1)), int(m.group(2)), int(m.group(3))
         return f"{yr:04d}-{mo:02d}-{dy:02d}"
+    m = re.match(r"^(\d{1,2})[/-](\d{1,2})[/-](\d{2})$", s)
+    if m:
+        mo, dy, yr = int(m.group(1)), int(m.group(2)), int(m.group(3))
+        # assume 20xx
+        return f"{2000+yr:04d}-{mo:02d}-{dy:02d}"
     m = re.match(r"^([A-Za-z]{3,9})\.?\s+(\d{1,2}),?\s+(\d{4})$", s)
     if m and m.group(1).lower() in _MONTHS:
         mo, dy, yr = _MONTHS[m.group(1).lower()], int(m.group(2)), int(m.group(3))
@@ -183,7 +188,10 @@ def _extract_document_date(text: str) -> str | None:
     """
     patterns = [
         # 1. Official filing date / Filed stamp
-        r"\b(?:Filed|Dated)[:\s]+([A-Z][a-z]+ \d{1,2},? \d{4})",
+        r"\b(?:Filed|Dated|Filed Stamp)[:\s]+([A-Z][a-z]+ \d{1,2},? \d{4})",
+        # 1a. Specific case: "FILED" followed by date
+        r"\bFILED\s*[\n\r]*\s*(\d{1,2}[/-]\d{1,2}[/-]\d{2,4})",
+        r"\bFILED[:\s]+([A-Z][a-z]+ \d{1,2},? \d{4})",
         # 2. Stand-alone Month Day, Year
         r"\b([A-Z][a-z]+ \d{1,2},? \d{4})\b",
         # 3. MM/DD/YYYY or MM/DD/YY

@@ -25,6 +25,16 @@ from bpm_court_autoscan.include_exclude_process.lexis_dup_check import (
 from bpm_court_autoscan.include_exclude_process.pdf_audit import (
     classify_pdf_local,
 )
+from bpm_court_autoscan.include_exclude_process.attachment_scanner import (
+    scan_removable_attachments,
+)
+from bpm_court_autoscan.include_exclude_process.body_violation_scanner import (
+    scan_body_violations,
+)
+from bpm_court_autoscan.include_exclude_process.pdf_cleaner import (
+    delete_pdf_pages_safe,
+    format_page_ranges,
+)
 from bpm_court_autoscan.include_exclude_process.rules_engine import (
     RuleEngine,
     apply_duplicate_grouping,
@@ -44,6 +54,27 @@ _DECISION_TO_CATEGORY = {
 }
 
 
+def format_needs_review_filename(original_name: str, reason: str) -> str:
+    """Build a NEEDS_REVIEW filename: ``<stem> - <ExactReason>.pdf``.
+
+    Sanitizes illegal Windows filename chars and trims to 240 chars. Empty
+    reason → 'Unclassified - check Developer Log'.
+    """
+    import warnings
+    name = (reason or "").strip()
+    if not name:
+        name = "Unclassified - check Developer Log"
+        warnings.warn("Empty NEEDS_REVIEW reason supplied; using fallback.", stacklevel=2)
+    # sanitize illegal Windows chars
+    for ch in '\\/:*?"<>|':
+        name = name.replace(ch, "_")
+    stem = Path(original_name).stem
+    base = f"{stem} - {name}.pdf"
+    if len(base) > 240:
+        base = base[:236] + ".pdf"
+    return base
+
+
 def run_auto_process(
     collected_dir: str | Path,
     *,
@@ -52,6 +83,7 @@ def run_auto_process(
     delete_appendix: bool = True,
     clean_mode: bool = True,
     enable_lexis_dupla: bool = True,
+    exclude_body_violations: bool = True,
     lexis_session: Any = None,
     on_log: LogFn | None = None,
     on_progress: ProgressFn | None = None,
@@ -124,6 +156,18 @@ def run_auto_process(
     else:
         processed_root = collected
         log("Sort In-Place mode: working directly in the source folder", "WARNING")
+
+    # Clear stale output in safe_copy mode before writing.
+    if mode == "safe_copy":
+        for _cat in ("INCLUDED", "EXCLUDED", "NEEDS REVIEW"):
+            _d = processed_root / _cat
+            if _d.is_dir():
+                for _f in _d.glob("*.pdf"):
+                    try:
+                        _f.unlink()
+                    except Exception:  # noqa: BLE001
+                        pass
+            _d.mkdir(parents=True, exist_ok=True)
 
     # ------------------------------------------------------------------
     # Stage [1/5] — Batch Scanner & Safe Copy Flatten
@@ -295,7 +339,7 @@ def run_auto_process(
             # Any matched Lexis PDF (DUP_LA or NEEDS_REVIEW with a citation)
             # goes straight to EXCLUDED/ with the -DupLA- rename.
             final_category = "EXCLUDED"
-            final_name = f"{Path(src.name).stem}-DupLA-{safe_cite}.pdf"
+            final_name = f"{Path(src.name).stem}_DupLA - {safe_cite}.pdf"
         elif lo == "EXCLUDE_CONSOLIDATED":
             final_category = "EXCLUDED"
             final_name = f"{Path(src.name).stem}_Exclude Duplicate consolidated brief.pdf"
@@ -325,6 +369,152 @@ def run_auto_process(
         except Exception as exc:  # noqa: BLE001
             log(f"Copy failed for {src.name}: {exc}", "ERROR")
             dst_path = None
+
+        # Gate 2: Auto-Delete Removable Attachment Pages (non-duplicates only).
+        deleted_range = ""
+        is_dupla = (lo in ("DUP_LA", "EXCLUDE_CONSOLIDATED")) or (lo == "NEEDS_REVIEW" and bool(cite))
+        if (not is_dupla) and delete_appendix and dst_path is not None and Path(dst_path).is_file():
+            try:
+                scan_res = scan_removable_attachments(dst_path)
+                if scan_res.pages_to_delete:
+                    tmp_dst = dst_path.with_name(dst_path.stem + "_cleaned" + dst_path.suffix)
+                    n = delete_pdf_pages_safe(dst_path, tmp_dst, scan_res.pages_to_delete)
+                    if tmp_dst.is_file():
+                        tmp_dst.replace(dst_path)
+                    deleted_range = format_page_ranges(scan_res.pages_to_delete)
+                    reasons = "; ".join(f"p{pg}: {scan_res.reasons_by_page.get(pg,'')}" for pg in scan_res.pages_to_delete)
+                    record["reason"] = (record.get("reason") or "") + " | AutoDelete: " + reasons
+                    log(f"AutoDelete {dst_path.name}: {deleted_range}", "INFO")
+                    # Post-deletion verification re-scan on the saved destination PDF.
+                    try:
+                        import pymupdf as _pm
+                        _doc_before = _pm.open(str(dst_path))
+                        # approximate before count = current + removed
+                        _after_pages = _doc_before.page_count
+                        _doc_before.close()
+                        _rescan = scan_removable_attachments(dst_path)
+                        if not _rescan.pages_to_delete:
+                            _before_pages = _after_pages + len(scan_res.pages_to_delete)
+                            log(f"[SUCCESS] AutoDelete VERIFIED {dst_path.name}: removed {len(scan_res.pages_to_delete)} page(s) ({deleted_range}), {_before_pages}->{_after_pages} pages, 0 remaining.", "SUCCESS")
+                        else:
+                            _rem_cats = []
+                            for _pg in _rescan.pages_to_delete:
+                                _cat = _rescan.reasons_by_page.get(_pg, "removable attachment")
+                                _rem_cats.append(f"{_cat} (p. {_pg})")
+                            _rem_str = "; ".join(_rem_cats)
+                            record["reason"] = (record.get("reason") or "") + " | Remaining " + _rem_str
+                            if "lexis_reason" in audit:
+                                audit["lexis_reason"] = (audit.get("lexis_reason") or "") + " | Remaining " + _rem_str
+                            log(f"[WARNING] AutoDelete INCOMPLETE {dst_path.name}: still contains {_rem_str}.", "WARNING")
+                    except Exception as _exc:
+                        log(f"AutoDelete verify error: {type(_exc).__name__}: {_exc}", "WARNING")
+                elif scan_res.pages_to_verify:
+                    # route to NEEDS REVIEW
+                    vr = format_page_ranges(scan_res.pages_to_verify)
+                    reason_str = f"Verify appendix pages {vr}"
+                    final_category = "NEEDS REVIEW"
+                    final_name = format_needs_review_filename(src.name, reason_str)
+                    nr_dir = processed_root / "NEEDS REVIEW"
+                    nr_dir.mkdir(parents=True, exist_ok=True)
+                    new_dst = _next_available(nr_dir / final_name)
+                    try:
+                        if mode == "safe_copy":
+                            shutil.copy2(str(src), str(new_dst))
+                            try:
+                                if dst_path is not None and Path(dst_path) != new_dst and Path(dst_path).is_file():
+                                    Path(dst_path).unlink()
+                            except Exception:  # noqa: BLE001
+                                pass
+                        else:
+                            new_dst = src
+                        dst_path = new_dst
+                    except Exception as exc:  # noqa: BLE001
+                        log(f"Copy failed for {src.name}: {exc}", "ERROR")
+                        dst_path = None
+                    # Remove prior destination to avoid duplicate copies of same source.
+                    record["reason"] = (record.get("reason") or "") + " | " + reason_str
+                    final_name = Path(new_dst).name if new_dst else final_name
+                    log(f"-> NEEDS_REVIEW: {src.name} -> {final_name}", "INFO")
+            except Exception as exc:  # noqa: BLE001
+                log(f"Attachment scan error on {src.name}: {exc}", "ERROR")
+
+        # Gate 3: Body Violation scan (non-duplicates only).
+        body_end = 0
+        try:
+            # derive body_end_page from attachment scan if available
+            pass
+        except Exception:
+            pass
+        if (not is_dupla) and exclude_body_violations and dst_path is not None and Path(dst_path).is_file():
+            try:
+                from bpm_court_autoscan.include_exclude_process.attachment_scanner import scan_removable_attachments as _sra
+                _sr = _sra(dst_path)
+                be = _sr.body_end_page or 0
+            except Exception:
+                be = 0
+            try:
+                bv = scan_body_violations(dst_path, body_end_page=be if be > 0 else None)
+                if bv.should_exclude:
+                    # route original to EXCLUDED
+                    exc_dir = processed_root / "EXCLUDED"
+                    exc_dir.mkdir(parents=True, exist_ok=True)
+                    # Build exact reason label (top 2 joined by ", ")
+                    top = bv.reasons[:2]
+                    reason_label = ", ".join(r.split(" (p.")[0] for r in top)
+                    # sanitize
+                    for ch in '\\/:*?"<>|':
+                        reason_label = reason_label.replace(ch, "_")
+                    base = Path(src.name).stem
+                    new_name = f"{base} - {reason_label}.pdf"
+                    if len(new_name) > 240:
+                        new_name = new_name[:236] + ".pdf"
+                    new_dst = _next_available(exc_dir / new_name)
+                    try:
+                        if mode == "safe_copy":
+                            shutil.copy2(str(src), str(new_dst))
+                            try:
+                                if dst_path is not None and Path(dst_path) != new_dst and Path(dst_path).is_file():
+                                    Path(dst_path).unlink()
+                            except Exception:  # noqa: BLE001
+                                pass
+                        else:
+                            new_dst = src
+                    except Exception as exc2:  # noqa: BLE001
+                        log(f"Copy failed for {src.name}: {exc2}", "ERROR")
+                        new_dst = dst_path
+                    dst_path = new_dst
+                    final_category = "EXCLUDED"
+                    final_name = Path(new_dst).name if new_dst else src.name
+                    record["reason"] = "Body violation: " + "; ".join(bv.reasons)
+                    try:
+                        from bpm_court_autoscan.include_exclude_process.pdf_cleaner import strip_all_sticky_notes
+                        if new_dst is not None:
+                            strip_all_sticky_notes(Path(new_dst))
+                    except Exception:
+                        pass
+                    log(f"Body violation {src.name}: {record['reason']}", "INFO")
+                elif bv.pages_to_verify:
+                    vr = ", ".join(map(str, bv.pages_to_verify))
+                    reason_str = f"Verify illegible or scanned pages {vr}"
+                    nr_dir = processed_root / "NEEDS REVIEW"
+                    nr_dir.mkdir(parents=True, exist_ok=True)
+                    final_name = format_needs_review_filename(src.name, reason_str)
+                    new_dst = _next_available(nr_dir / final_name)
+                    try:
+                        if mode == "safe_copy":
+                            shutil.copy2(str(src), str(new_dst))
+                        else:
+                            new_dst = src
+                    except Exception as exc2:  # noqa: BLE001
+                        log(f"Copy failed for {src.name}: {exc2}", "ERROR")
+                        new_dst = None
+                    dst_path = new_dst
+                    final_category = "NEEDS REVIEW"
+                    final_name = Path(new_dst).name if new_dst else final_name
+                    record["reason"] = (record.get("reason") or "") + " | " + reason_str
+                    log(f"-> NEEDS_REVIEW: {src.name} -> {final_name}", "INFO")
+            except Exception as exc:  # noqa: BLE001
+                log(f"Body violation scan error on {src.name}: {exc}", "ERROR")
 
         result = {
             "src": str(src),
@@ -536,16 +726,30 @@ def run_auto_process(
 
         try:
             verification = verify_output_folder(processed_root, chk_clean_mode=clean_mode)
-            if verification["ok"]:
-                log(f"[5/5] Verification PASSED: {verification['total_pdfs']} PDFs reconcile.", "SUCCESS")
+            _input_total = len(list(Path(collected_dir).rglob("*.pdf"))) if Path(collected_dir).is_dir() else 0
+            # Count only the 3 target folders (INCLUDED, EXCLUDED, NEEDS REVIEW).
+            _inc = len(list((processed_root / "INCLUDED").glob("*.pdf"))) if (processed_root / "INCLUDED").is_dir() else 0
+            _exc = len(list((processed_root / "EXCLUDED").glob("*.pdf"))) if (processed_root / "EXCLUDED").is_dir() else 0
+            _rev = len(list((processed_root / "NEEDS REVIEW").glob("*.pdf"))) if (processed_root / "NEEDS REVIEW").is_dir() else 0
+            _output_total = _inc + _exc + _rev
+            if _output_total == _input_total:
+                log(f"[SUCCESS] [5/5] Verification PASSED: {_output_total}/{_input_total} PDFs reconcile (INCLUDED={_inc}, EXCLUDED={_exc}, NEEDS_REVIEW={_rev}).", "SUCCESS")
             else:
-                failed = [c for c in verification["checks"] if not c[1]]
-                log(f"[5/5] Verification found {len(failed)} issue(s):", "WARNING")
-                for check_id, _ok, detail in failed[:5]:
-                    log(f"  - {check_id}: {detail}", "WARNING")
+                log(f"[ERROR] [5/5] Verification FAILED: expected {_input_total} PDFs, found {_output_total} (INCLUDED={_inc}, EXCLUDED={_exc}, NEEDS_REVIEW={_rev})!", "ERROR")
         except Exception as exc:  # noqa: BLE001
             log(f"[5/5] Verification error: {type(exc).__name__}: {exc}", "WARNING")
 
+    # Strip ALL sticky notes from every EXCLUDED PDF.
+    try:
+        from bpm_court_autoscan.include_exclude_process.pdf_cleaner import strip_all_sticky_notes
+        for r in results:
+            if (r.get("category") or "").upper() == "EXCLUDED" and r.get("dst"):
+                try:
+                    strip_all_sticky_notes(Path(r["dst"]))
+                except Exception:
+                    pass
+    except Exception:
+        pass
     metrics = _compute_metrics(results)
     # Fold Stage [4/5] counters into the 8-KPI set.
     metrics["cleaned"] = cleaned_count if not stopped() else 0

@@ -25,6 +25,7 @@ imported lazily inside the functions, per rule 10).
 from __future__ import annotations
 
 import re
+import shutil
 from pathlib import Path
 from typing import Any, List, Tuple
 
@@ -32,8 +33,9 @@ from typing import Any, List, Tuple
 # Restricted-content detection
 # ---------------------------------------------------------------------------
 
+PROTECTED_FRONT_PAGES = 2
+
 _RESTRICTED_TOKENS = (
-    "westlaw",
     "medical record",
     "nurse's note",
     "nurses note",
@@ -54,6 +56,16 @@ _RETAIN_TOKENS = (
     "resume",
 )
 
+_FILING_STAMP_RE = re.compile(
+    r"\b(?:FILED|ENTERED|RECEIVED|STAMPED|E-?FILED|CLERK\s+OF\s+(?:THE\s+)?COURT)\b",
+    re.IGNORECASE,
+)
+_INLINE_WL_CITE_RE = re.compile(r"\b\d{4}\s+WL\s+\d+\b", re.IGNORECASE)
+_WESTLAW_PRINT_RE = re.compile(
+    r"\b(?:WESTLAW\s+EDGE|THOMSON\s+REUTERS|KEYCITE)\b",
+    re.IGNORECASE,
+)
+
 # SSN pattern: 123-45-6789
 _SSN_RE = re.compile(r"\b\d{3}-\d{2}-\d{4}\b")
 # Driver's license numbers vary by state; a conservative 7-12 digit run.
@@ -62,11 +74,38 @@ _DL_RE = re.compile(r"\b(?:DL|LIC)\s*#?\s*[:.]?\s*[A-Z0-9]{7,12}\b", re.IGNORECA
 _TIN_RE = re.compile(r"\b\d{2}-\d{7}\b")
 
 
-def _has_restricted_content(text: str) -> bool:
-    """True when page text looks like a restricted appendix/exhibit page."""
+def _is_filing_stamp_page(text: str) -> bool:
+    """Return True when a short page is primarily a clerk/filed-date stamp."""
     if not text:
         return False
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines or len(lines) > 6:
+        return False
+    joined = " ".join(lines)
+    return bool(_FILING_STAMP_RE.search(joined)) and len(joined) < 240
+
+
+def _is_westlaw_printout(text: str) -> bool:
+    """Detect Westlaw printouts without flagging inline WL citations or Lexis."""
+    if not text:
+        return False
+    up = text.upper()
+    if "LEXIS" in up and "WESTLAW" not in up:
+        return False
+    if _WESTLAW_PRINT_RE.search(up):
+        return True
+    if "WESTLAW" in up and not _INLINE_WL_CITE_RE.search(up):
+        return True
+    return False
+
+
+def _has_restricted_content(text: str) -> bool:
+    """True when page text looks like a restricted appendix/exhibit page."""
+    if not text or _is_filing_stamp_page(text):
+        return False
     lowered = text.lower()
+    if _is_westlaw_printout(text):
+        return True
     if any(token in lowered for token in _RESTRICTED_TOKENS):
         return True
     if _SSN_RE.search(text) or _TIN_RE.search(text) or _DL_RE.search(text):
@@ -111,6 +150,7 @@ def remove_restricted_appendix_pages(
           - ``deleted_range``: human string like ``"Deleted pp. 14-16"`` or ``""``.
           - ``manifest_path``: path of the FOR_DELETION manifest when written.
     """
+    pdf_path = Path(pdf_path)
     result: dict[str, Any] = {
         "cleaned_path": str(pdf_path),
         "deleted_pages": [],
@@ -137,7 +177,13 @@ def remove_restricted_appendix_pages(
             text = (page.extract_text() or "").strip()
         except Exception:  # noqa: BLE001
             text = ""
-        if _has_restricted_content(text) and not _is_retained_content(text):
+        # NEVER delete front-matter pages (1-2) or filing/date stamp pages.
+        if (
+            idx > PROTECTED_FRONT_PAGES
+            and not _is_filing_stamp_page(text)
+            and _has_restricted_content(text)
+            and not _is_retained_content(text)
+        ):
             deleted.append(idx)
             continue
         writer.add_page(page)
@@ -150,7 +196,6 @@ def remove_restricted_appendix_pages(
             return ""
         if len(pages) == 1:
             return f"Deleted p. {pages[0]}"
-        # Build a compact contiguous-range description: 14-16, 19
         spans: List[Tuple[int, int]] = []
         start = prev = pages[0]
         for p in pages[1:]:
@@ -169,8 +214,7 @@ def remove_restricted_appendix_pages(
     result["deleted_range"] = _range_str(deleted)
 
     if clean_mode:
-        # Overwrite the INCLUDED copy with the cleaned version.
-        tmp_path = pdf_path.with_suffix(".tmp.pdf")
+        tmp_path = pdf_path.with_name(f"{pdf_path.stem}.tmp.pdf")
         try:
             with open(tmp_path, "wb") as fh:
                 writer.write(fh)
@@ -183,7 +227,6 @@ def remove_restricted_appendix_pages(
             result["deleted_range"] = ""
             return result
     else:
-        # Keep the original; record a manifest instead.
         root = Path(output_root) if output_root is not None else pdf_path.parent
         manifest_dir = root / "FOR_DELETION"
         manifest_dir.mkdir(parents=True, exist_ok=True)
@@ -203,11 +246,39 @@ def remove_restricted_appendix_pages(
 # Sticky-note hygiene (EXCLUDED invariant: zero annotations)
 # ---------------------------------------------------------------------------
 
+def strip_all_sticky_notes(pdf_path: Path) -> bool:
+    """Remove ALL annotations (sticky notes) from pdf_path in place. Returns True if rewritten."""
+    pdf_path = Path(pdf_path)
+    try:
+        import pymupdf
+    except Exception:
+        return False
+    try:
+        doc = pymupdf.open(str(pdf_path))
+        changed = False
+        for page in doc:
+            annots = list(page.annots() or [])
+            for a in annots:
+                page.delete_annot(a)
+                changed = True
+        if changed:
+            tmp = pdf_path.with_name(f"{pdf_path.stem}.tmp.pdf")
+            doc.save(str(tmp), garbage=3, deflate=True)
+            doc.close()
+            tmp.replace(pdf_path)
+            return True
+        doc.close()
+        return False
+    except Exception:
+        return False
+
+
 def strip_sticky_notes(pdf_path: Path) -> bool:
     """Remove all sticky-note (/Text) annotations from *pdf_path* in place.
 
     Returns True when the file was rewritten, False when nothing changed.
     """
+    pdf_path = Path(pdf_path)
     try:
         from pypdf import PdfReader, PdfWriter
         from pypdf.generic import ArrayObject, NameObject
@@ -224,6 +295,7 @@ def strip_sticky_notes(pdf_path: Path) -> bool:
             if not annots:
                 continue
             kept = []
+            page_changed = False
             for ref in annots:
                 try:
                     obj = ref.get_object()
@@ -231,14 +303,15 @@ def strip_sticky_notes(pdf_path: Path) -> bool:
                     kept.append(ref)
                     continue
                 if str(obj.get("/Subtype", "")) == "/Text":
+                    page_changed = True
                     changed = True
                     continue
                 kept.append(ref)
-            if changed:
+            if page_changed:
                 page[NameObject("/Annots")] = ArrayObject(kept)
         if not changed:
             return False
-        tmp = pdf_path.with_suffix(".tmp.pdf")
+        tmp = pdf_path.with_name(f"{pdf_path.stem}.tmp.pdf")
         with open(tmp, "wb") as fh:
             writer.write(fh)
         tmp.replace(pdf_path)
@@ -247,9 +320,63 @@ def strip_sticky_notes(pdf_path: Path) -> bool:
         return False
 
 
+def format_page_ranges(pages: list[int]) -> str:
+    if not pages:
+        return ""
+    pages = sorted(set(pages))
+    spans = []
+    start = prev = pages[0]
+    for p in pages[1:]:
+        if p == prev + 1:
+            prev = p
+        else:
+            spans.append((start, prev))
+            start = prev = p
+    spans.append((start, prev))
+    parts = [f"{a}-{b}" if a != b else f"{a}" for a, b in spans]
+    return ", ".join(parts)
+
+
+def delete_pdf_pages_safe(src_pdf: Path, dst_pdf: Path, pages_1based: list[int]) -> int:
+    try:
+        import pymupdf as fitz
+    except ImportError:
+        import fitz  # type: ignore[no-redef]
+
+    src = Path(src_pdf)
+    dst = Path(dst_pdf)
+    # NEVER delete front-matter pages (1-2).
+    pages = sorted(set(p for p in pages_1based if p > PROTECTED_FRONT_PAGES))
+    if not pages:
+        shutil.copy2(str(src), str(dst))
+        return 0
+    doc = fitz.open(str(src))
+    try:
+        total = doc.page_count
+        deleted_count = 0
+        for p in sorted(pages, reverse=True):
+            if (PROTECTED_FRONT_PAGES + 1) <= p <= total:
+                doc.delete_page(p - 1)
+                deleted_count += 1
+        if doc.page_count == 0:
+            doc.close()
+            shutil.copy2(str(src), str(dst))
+            return 0
+        doc.save(str(dst), garbage=3, deflate=True)
+    finally:
+        try:
+            doc.close()
+        except Exception:
+            pass
+    return deleted_count
+
+
 __all__ = [
     "remove_restricted_appendix_pages",
     "strip_sticky_notes",
+    "strip_all_sticky_notes",
     "_has_restricted_content",
     "_is_retained_content",
+    "format_page_ranges",
+    "delete_pdf_pages_safe",
 ]

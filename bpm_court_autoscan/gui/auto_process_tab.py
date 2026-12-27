@@ -1127,6 +1127,7 @@ class AutoProcessTab(QWidget):
             delete_appendix=self.chk_delete_appendix.isChecked(),
             clean_mode=self.chk_clean_mode.isChecked(),
             enable_lexis_dupla=self.chk_lexis_dupla.isChecked(),
+            exclude_body_violations=self.chk_exclude_body.isChecked(),
             lexis_port=int(self.cdp_port_edit.text().strip() or "9222"),
             parent=self,
         )
@@ -1136,7 +1137,7 @@ class AutoProcessTab(QWidget):
         self._processor_worker.finished.connect(self._on_processor_finished)
         self._processor_worker.failed.connect(self._on_processor_failed)
         self._processor_worker.start()
-        self.append_log(f"Auto-Process started: {len(pdfs)} PDF(s), mode={mode}, court={self.court_mode_combo.currentText()}", "PROCESSING")
+        self.append_log(f"Auto-Process started: {len(pdfs)} PDF(s), mode={mode}, court={self.court_mode_combo.currentText()}, exclude_body={self.chk_exclude_body.isChecked()}", "PROCESSING")
 
     def _on_stop_requested(self) -> None:
         if self._processor_worker is not None and self._processor_worker.isRunning():

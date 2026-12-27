@@ -888,6 +888,7 @@ class ProcessorWorker(QThread):
         delete_appendix: bool = True,
         clean_mode: bool = True,
         enable_lexis_dupla: bool = True,
+        exclude_body_violations: bool = True,
         lexis_port: int = 9222,
         parent: Any = None,
     ) -> None:
@@ -898,6 +899,7 @@ class ProcessorWorker(QThread):
         self.delete_appendix = delete_appendix
         self.clean_mode = clean_mode
         self.enable_lexis_dupla = enable_lexis_dupla
+        self.exclude_body_violations = exclude_body_violations
         self.lexis_port = lexis_port
         self.stop_event = threading.Event()
 
@@ -945,6 +947,7 @@ class ProcessorWorker(QThread):
                 delete_appendix=self.delete_appendix,
                 clean_mode=self.clean_mode,
                 enable_lexis_dupla=self.enable_lexis_dupla,
+                exclude_body_violations=self.exclude_body_violations,
                 lexis_session=lexis_session,
                 on_log=lambda msg, level="INFO": self.log.emit(msg, level),
                 on_progress=lambda current, total: self.progress.emit(current, total, ""),
