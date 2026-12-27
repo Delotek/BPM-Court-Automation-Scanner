@@ -40,6 +40,7 @@ from bpm_court_autoscan.include_exclude_process.rules_engine import (
     apply_duplicate_grouping,
     apply_excel_duplicate_check,
     apply_excluded_filename,
+    _humanize_reason,
     load_rules,
 )
 
@@ -158,6 +159,9 @@ def run_auto_process(
         log("Sort In-Place mode: working directly in the source folder", "WARNING")
 
     # Clear stale output in safe_copy mode before writing.
+    # Also collect existing stems so we can route into clean destinations
+    # and never inflate the [5/5] count with files from prior runs.
+    routed_sources: set[str] = set()
     if mode == "safe_copy":
         for _cat in ("INCLUDED", "EXCLUDED", "NEEDS REVIEW"):
             _d = processed_root / _cat
@@ -262,7 +266,7 @@ def run_auto_process(
 
             # --- §11 excluded filename convention --------------------------
             if decision == "EXCLUDE":
-                first_reason = (record["reasons"][0] if record["reasons"] else "excluded")
+                first_reason = _humanize_reason(record["reasons"][0] if record["reasons"] else "excluded")
                 final_name = apply_excluded_filename(src.name, first_reason)
             else:
                 final_name = _bpm_rename(src.name, final_category, audit)
@@ -305,6 +309,15 @@ def run_auto_process(
                     p["lexis_reason"] = a.get("lexis_reason")
                     p["lexis_five_field"] = a.get("lexis_five_field")
                     p["lexis_osi_method"] = a.get("lexis_osi_method")
+                # Seed routed_sources from Stage [2/5] persistent marker so
+                # Stage [3/5] never copies a DUP_LA PDF a second time.
+                # The lexis_dup_check.py sets audit["lexis_routed"] = True
+                # when it routes a DUP_LA PDF inside the ranked-rows loop.
+                for p in pending:
+                    a = p["audit"]
+                    if a.get("lexis_routed"):
+                        stem = Path(a.get("src") or p.get("src")).stem
+                        routed_sources.add(stem)
                 log("[2/5] Lexis duplicate check complete.", "SUCCESS")
 
     # Pass 3: copy/move and rename each PDF only after Lexis finishes.
@@ -313,12 +326,18 @@ def run_auto_process(
         if stopped():
             log("Stop requested — aborting Pass 3.", "WARNING")
             break
-        if p.get("routed"):
-            # Already placed into EXCLUDED/ (or INCLUDED/NEEDS REVIEW/) by the
-            # Lexis loop — skip to avoid duplicate copies / (N) collisions.
-            log(f"[3/5] Skipping already-routed: {p.get('final_name')}", "INFO")
-            continue
         src = p["src"]
+        # Guard: if this source PDF stem was already routed in this run,
+        # skip to avoid writing the same PDF more than once across
+        # INCLUDED/, EXCLUDED/, and NEEDS REVIEW/ (prevents the
+        # "expected 11, found 12" count inflation).
+        stem = Path(src).stem
+        if stem in routed_sources:
+            log(f"[3/5] Skipping already-routed source: {stem}", "INFO")
+            p["routed"] = True
+            continue
+        routed_sources.add(stem)
+        audit = p["audit"]
         audit = p["audit"]
         record = p["record"]
         decision = p["decision"]
@@ -735,6 +754,23 @@ def run_auto_process(
             if _output_total == _input_total:
                 log(f"[SUCCESS] [5/5] Verification PASSED: {_output_total}/{_input_total} PDFs reconcile (INCLUDED={_inc}, EXCLUDED={_exc}, NEEDS_REVIEW={_rev}).", "SUCCESS")
             else:
+                # Log exact filename mismatches so the operator sees which
+                # PDFs are duplicated or extra in each folder.
+                _pdfs_by_cat: dict[str, list[str]] = {"INCLUDED": [], "EXCLUDED": [], "NEEDS REVIEW": []}
+                for name in (processed_root / "INCLUDED").glob("*.pdf") if (processed_root / "INCLUDED").is_dir() else []:
+                    _pdfs_by_cat["INCLUDED"].append(name.name)
+                for name in (processed_root / "EXCLUDED").glob("*.pdf") if (processed_root / "EXCLUDED").is_dir() else []:
+                    _pdfs_by_cat["EXCLUDED"].append(name.name)
+                for name in (processed_root / "NEEDS REVIEW").glob("*.pdf") if (processed_root / "NEEDS REVIEW").is_dir() else []:
+                    _pdfs_by_cat["NEEDS REVIEW"].append(name.name)
+                for cat, names in _pdfs_by_cat.items():
+                    if len(names) != len(set(names)):
+                        dupes = [n for n in names if names.count(n) > 1]
+                        uniq = list(set(names))
+                        extra = [n for n in names if n not in uniq[:len(names)] or names.count(n) > 1]
+                        log(f"[ERROR] [5/5] {cat}: duplicate filenames found: {dupes}", "ERROR")
+                    for n in names:
+                        log(f"  {cat}/{n}", "INFO")
                 log(f"[ERROR] [5/5] Verification FAILED: expected {_input_total} PDFs, found {_output_total} (INCLUDED={_inc}, EXCLUDED={_exc}, NEEDS_REVIEW={_rev})!", "ERROR")
         except Exception as exc:  # noqa: BLE001
             log(f"[5/5] Verification error: {type(exc).__name__}: {exc}", "WARNING")

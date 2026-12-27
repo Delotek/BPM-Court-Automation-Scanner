@@ -1546,7 +1546,9 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
                 except Exception:
                     pass
                 # route immediately — guard against double-routing below
-                audit["_lexis_routed"] = True
+                # Use persistent key (no leading underscore) so it survives Stage [2/5]
+                # and is readable by Stage [3/5] pipeline.py.
+                audit["lexis_routed"] = True
                 _route_lexis_outcome(audit, outcome, pending, processed_root, mode, i, total, log)
                 # break out of the ranked-row loop immediately so we don't click
                 # remaining rows (e.g. sr4) and waste time or emit timeout logs.
@@ -1642,8 +1644,8 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
         # Emit: [LEXIS i/N] Result -> <DUP_LA | EXCLUDE_CONSOLIDATED | NEEDS_REVIEW | INCLUDED | NEEDS_REVIEW_OCR>
         # Guard: if this audit was already routed inside the ranked-rows loop
         # (e.g. DUP_LA exact match), skip the post-loop Result log and routing.
-        if audit.get("_lexis_routed"):
-            audit.pop("_lexis_routed", None)
+        # Do NOT pop the flag so it persists into pipeline.py Stage [3/5].
+        if audit.get("lexis_routed"):
             if i < total - 1 and delay_s > 0:
                 time.sleep(delay_s)
             continue
@@ -1671,8 +1673,8 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
         # Guard: if this audit was already routed inside the ranked-rows loop
         # (e.g. DUP_LA exact match), skip the post-loop routing to avoid
         # double-writing the file.
-        if audit.get("_lexis_routed"):
-            audit.pop("_lexis_routed", None)
+        # Do NOT pop the flag so it persists into pipeline.py Stage [3/5].
+        if audit.get("lexis_routed"):
             if i < total - 1 and delay_s > 0:
                 time.sleep(delay_s)
             continue

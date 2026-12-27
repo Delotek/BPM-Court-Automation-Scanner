@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html
 import os
+import re
 import tempfile
 from pathlib import Path
 from typing import Any, Callable
@@ -48,6 +49,7 @@ from bpm_court_autoscan.include_exclude_process.folder_verifier import (
 )
 from bpm_court_autoscan.include_exclude_process.lexis_profile import lexis_profile_dir
 from bpm_court_autoscan.include_exclude_process.pipeline import run_auto_process
+from bpm_court_autoscan.include_exclude_process.rules_engine import _humanize_reason
 
 LEXIS_SITES: dict[str, dict[str, str]] = {
     "Lexis Advance  —  Classic / Light (advance.lexis.com)": {
@@ -71,6 +73,13 @@ _LOG_LEVEL_COLORS = {
     "SUCCESS": "#34d399",
     "WARNING": "#fbbf24",
     "ERROR": "#f87171",
+}
+
+_STATUS_BADGE_STYLES: dict[str, tuple[str, str, str, str]] = {
+    # category: (display_text, text_color, bg_rgba, border_color)
+    "INCLUDED": ("INCLUDED", "#34d399", "rgba(16, 185, 129, 0.14)", "#065f46"),
+    "EXCLUDED": ("EXCLUDED", "#f87171", "rgba(239, 68, 68, 0.14)", "#7f1d1d"),
+    "NEEDS_REVIEW": ("NEEDS REVIEW", "#fbbf24", "rgba(245, 158, 11, 0.14)", "#78350f"),
 }
 
 
@@ -152,6 +161,38 @@ class _MetricCard(QFrame):
 
     def set_value(self, value: str) -> None:
         self.value_lbl.setText(value)
+
+
+class _StatusBadgeCell(QWidget):
+    """Centered pill badge widget for the Status column (prevents overlapping text)."""
+
+    def __init__(self, category: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setStyleSheet("background: transparent; border: none;")
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(8, 6, 8, 6)
+        layout.setSpacing(0)
+
+        cat = (category or "UNKNOWN").upper().replace(" ", "_")
+        text, fg, bg, border = _STATUS_BADGE_STYLES.get(
+            cat,
+            (cat.replace("_", " "), "#cbd5e1", "rgba(148, 163, 184, 0.14)", "#475569"),
+        )
+        pill = QLabel(text)
+        pill.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        pill.setStyleSheet(
+            f"QLabel {{"
+            f"  color: {fg};"
+            f"  background-color: {bg};"
+            f"  border: 1px solid {border};"
+            f"  border-radius: 10px;"
+            f"  font-size: 10px;"
+            f"  font-weight: 700;"
+            f"  padding: 3px 9px;"
+            f"}}"
+        )
+        layout.addWidget(pill, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        layout.addStretch(1)
 
 
 class _DeveloperProcessorLogDialog(QDialog):
@@ -895,10 +936,16 @@ class AutoProcessTab(QWidget):
 
         layout.addWidget(toolbar_frame)
 
-        # 4. Results table (responsive columns, full word wrapping, crisp dark styling)
-        self.results_table = QTableWidget(0, 3)
+        # 4. Results table (5 clean columns matching mockup: zero overlap)
+        self.results_table = QTableWidget(0, 5)
         self.results_table.setHorizontalHeaderLabels(
-            ["Folder / Action", "Final Filename", "Lexis Cite / Exclusion Reason / Deleted Pages"]
+            [
+                "Status",
+                "Final Filename",
+                "Lexis (DupLA)",
+                "Deleted Pages",
+                "Body Violation / Reason",
+            ]
         )
         self.results_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
         self.results_table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
@@ -910,6 +957,7 @@ class AutoProcessTab(QWidget):
         self.results_table.verticalHeader().setSectionResizeMode(
             QHeaderView.ResizeMode.ResizeToContents
         )
+        self.results_table.verticalHeader().setMinimumSectionSize(42)
         self.results_table.setStyleSheet(
             "QTableWidget {"
             "  background-color: #121822;"
@@ -940,11 +988,15 @@ class AutoProcessTab(QWidget):
         )
         hdr_view = self.results_table.horizontalHeader()
         hdr_view.setStretchLastSection(True)
-        hdr_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Interactive)
+        hdr_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         hdr_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
-        hdr_view.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
-        self.results_table.setColumnWidth(0, 150)
-        self.results_table.setColumnWidth(1, 220)
+        hdr_view.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
+        hdr_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
+        hdr_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
+        self.results_table.setColumnWidth(0, 120)
+        self.results_table.setColumnWidth(1, 215)
+        self.results_table.setColumnWidth(2, 165)
+        self.results_table.setColumnWidth(3, 145)
         self.results_table.itemSelectionChanged.connect(self._update_detail_box)
         layout.addWidget(self.results_table, 1)
 
@@ -1063,12 +1115,10 @@ class AutoProcessTab(QWidget):
             return "", "Collected Documents folder is not set or does not exist."
         mode_text = self.processed_dir()
         if mode_text == "Safe Copy -> Auto-create <collected>_PROCESSED" or mode_text.startswith("Safe Copy"):
-            # Prefer combo index 0 for Safe Copy; fall back to prefix for legacy text.
             root = Path(collected).parent / f"{Path(collected).name}_PROCESSED"
             return str(root), None
         if mode_text.startswith("Sort In-Place"):
             return collected, None
-        # Custom directory chosen via browse_processed_btn.
         custom = Path(mode_text)
         if custom.is_dir():
             return str(custom), None
@@ -1118,7 +1168,6 @@ class AutoProcessTab(QWidget):
         elif mode_text.startswith("Safe Copy"):
             mode = "safe_copy"
         else:
-            # Custom folder chosen → treat as safe copy into that folder's resolved root.
             mode = "safe_copy"
         self._processor_worker = ProcessorWorker(
             collected_dir=collected,
@@ -1168,7 +1217,7 @@ class AutoProcessTab(QWidget):
         self.card_needs_review.set_value(str(metrics.get("needs_review", 0)))
         self.card_cleaned.set_value(str(metrics.get("cleaned", 0)))
         self.card_sticky.set_value(str(metrics.get("sticky", 0)))
-        self.pdf_count_label.setText(str(verification.get("total_pdfs", 0)))
+        self.pdf_count_label.setText(f"{verification.get('total_pdfs', 0)} PDFs")
         checks = verification.get("checks", [])
         failed = [c for c in checks if not c[1]]
         if verification["ok"]:
@@ -1205,7 +1254,7 @@ class AutoProcessTab(QWidget):
             self.progress_label.setText("Auto-Process complete.")
             self.append_log("Auto-Process complete.", "SUCCESS")
         metrics = report.get("metrics", {})
-        self.pdf_count_label.setText(str(metrics.get("total", 0)))
+        self.pdf_count_label.setText(f"{metrics.get('total', 0)} PDFs")
         self._refresh_results_table()
         self._update_kpi_cards()
         self._apply_filters()
@@ -1250,14 +1299,10 @@ class AutoProcessTab(QWidget):
         }
         for r in self._records:
             cat = (r.get("category") or "").upper()
-            reason = (r.get("reason") or "").lower()
             if cat == "INCLUDED":
                 metrics["included"] += 1
             elif cat == "EXCLUDED":
-                if "duplicate" in reason or "consolidated" in reason:
-                    pass  # counted as dupla below
-                else:
-                    metrics["excluded"] += 1
+                metrics["excluded"] += 1
             elif cat == "NEEDS_REVIEW":
                 metrics["needs_review"] += 1
             if r.get("deleted_pages") or r.get("deleted_range"):
@@ -1271,25 +1316,80 @@ class AutoProcessTab(QWidget):
         self.card_cleaned.set_value(str(metrics["cleaned"]))
         self.card_sticky.set_value(str(metrics["sticky"]))
 
+    def _format_lexis_cell(self, record: dict[str, Any]) -> str:
+        """Build clean text for the Lexis (DupLA) column."""
+        if not self.chk_lexis_dupla.isChecked():
+            return "Skipped"
+        cite = str(record.get("lexis_cite") or record.get("cite") or "").strip()
+        if cite:
+            return f"DupLA: {cite}"
+        final_name = str(record.get("final_name") or "")
+        m = re.search(r"(?:[-_]DupLA[-_\s]+)(.+?)\.pdf$", final_name, re.IGNORECASE)
+        if m:
+            return f"DupLA: {m.group(1).strip()}"
+        return "No Match"
+
+    def _format_deleted_cell(self, record: dict[str, Any]) -> str:
+        """Build clean text for the Deleted Pages column."""
+        pages = record.get("deleted_pages")
+        deleted_range = str(record.get("deleted_range") or "").strip()
+        if isinstance(pages, (list, tuple)) and pages:
+            count = len(pages)
+            compact = deleted_range or ", ".join(str(p) for p in pages[:4])
+            compact = re.sub(r"^Deleted\s+pp?\.\s*", "", compact, flags=re.IGNORECASE)
+            if len(compact) > 22:
+                compact = compact[:22].rstrip(", -") + "..."
+            return f"{count} pp. ({compact})" if compact else f"{count} pp."
+        if deleted_range:
+            return deleted_range
+        return "None"
+
+    def _format_reason_cell(self, record: dict[str, Any]) -> str:
+        """Build plain-English text for the Body Violation / Reason column."""
+        raw = str(record.get("reason") or "").strip()
+        if "LEXIS_ONLY_MODE" in raw:
+            raw = re.sub(r"LEXIS_ONLY_MODE\s*:\s*Pass 1 RuleEngine exclusions bypassed\s*\|?\s*", "", raw, flags=re.IGNORECASE)
+        cleaned = _humanize_reason(raw).strip(" |")
+        if not cleaned:
+            lexis_text = self._format_lexis_cell(record)
+            if lexis_text.startswith("DupLA:"):
+                return "Lexis duplicate match"
+            return "—"
+        return cleaned
+
     def _add_result_row(self, record: dict[str, Any]) -> None:
         row = self.results_table.rowCount()
         self.results_table.insertRow(row)
-        folder = record.get("category", "UNKNOWN")
-        reason = record.get("reason", "")
-        deleted = record.get("deleted_range", "")
-        if deleted:
-            reason = f"{reason} | {deleted}".strip(" |")
-        items = [
-            QLabel(folder),
-            QLabel(record.get("final_name", "")),
-            QLabel(reason),
-        ]
-        self.results_table.setCellWidget(row, 0, items[0])
-        self.results_table.setItem(row, 0, QTableWidgetItem(folder))  # hidden sort key
-        self.results_table.setItem(row, 1, QTableWidgetItem(record.get("final_name", "")))
-        self.results_table.setItem(row, 2, QTableWidgetItem(reason))
-        # Store the record on the row for later actions.
-        self.results_table.item(row, 1).setData(Qt.ItemDataRole.UserRole, record)
+
+        folder = (record.get("category") or "UNKNOWN").upper()
+        final_name = str(record.get("final_name") or "")
+        lexis_text = self._format_lexis_cell(record)
+        deleted_text = self._format_deleted_cell(record)
+        reason_text = self._format_reason_cell(record)
+
+        # Column 0: ONLY pill widget (no underlying item text -> zero overlapping text)
+        empty_item = QTableWidgetItem("")
+        empty_item.setData(Qt.ItemDataRole.UserRole, folder)
+        self.results_table.setItem(row, 0, empty_item)
+        self.results_table.setCellWidget(row, 0, _StatusBadgeCell(folder, self.results_table))
+
+        # Columns 1–4
+        name_item = QTableWidgetItem(final_name)
+        name_item.setData(Qt.ItemDataRole.UserRole, record)
+        name_item.setToolTip(final_name)
+        self.results_table.setItem(row, 1, name_item)
+
+        lexis_item = QTableWidgetItem(lexis_text)
+        lexis_item.setToolTip(lexis_text)
+        self.results_table.setItem(row, 2, lexis_item)
+
+        deleted_item = QTableWidgetItem(deleted_text)
+        deleted_item.setToolTip(str(record.get("deleted_range") or deleted_text))
+        self.results_table.setItem(row, 3, deleted_item)
+
+        reason_item = QTableWidgetItem(reason_text)
+        reason_item.setToolTip(reason_text)
+        self.results_table.setItem(row, 4, reason_item)
 
     def _refresh_results_table(self) -> None:
         self.results_table.setRowCount(0)
@@ -1301,10 +1401,12 @@ class AutoProcessTab(QWidget):
         query = self.search_edit.text().strip().lower()
         visible = 0
         for row in range(self.results_table.rowCount()):
-            record = self.results_table.item(row, 1).data(Qt.ItemDataRole.UserRole) or {}
+            name_item = self.results_table.item(row, 1)
+            record = (name_item.data(Qt.ItemDataRole.UserRole) if name_item else None) or {}
             cat = (record.get("category") or "").upper()
             haystack = " ".join(
-                str(record.get(k, "")) for k in ("final_name", "reason", "docket", "court", "date")
+                str(record.get(k, ""))
+                for k in ("final_name", "reason", "docket", "court", "date", "lexis_cite", "deleted_range")
             ).lower()
             show = True
             if category != "ALL":
@@ -1336,7 +1438,8 @@ class AutoProcessTab(QWidget):
         if not rows:
             return None
         row = rows[0].row()
-        return self.results_table.item(row, 1).data(Qt.ItemDataRole.UserRole) or {}
+        name_item = self.results_table.item(row, 1)
+        return (name_item.data(Qt.ItemDataRole.UserRole) if name_item else None) or {}
 
     def _open_selected_pdf(self) -> None:
         record = self._selected_record()
@@ -1553,14 +1656,19 @@ class AutoProcessTab(QWidget):
             )
             return
         row = rows[0].row()
-        action = self.results_table.item(row, 0)
+        status_item = self.results_table.item(row, 0)
         fname = self.results_table.item(row, 1)
-        reason = self.results_table.item(row, 2)
+        lexis_col = self.results_table.item(row, 2)
+        deleted_col = self.results_table.item(row, 3)
+        reason_col = self.results_table.item(row, 4)
+        status_text = (status_item.data(Qt.ItemDataRole.UserRole) if status_item else "") or ""
         parts = [
             p for p in (
-                action.text() if action else "",
+                str(status_text).replace("_", " "),
                 fname.text() if fname else "",
-                reason.text() if reason else "",
+                f"Lexis: {lexis_col.text()}" if lexis_col else "",
+                f"Deleted: {deleted_col.text()}" if deleted_col and deleted_col.text() != "None" else "",
+                reason_col.text() if reason_col and reason_col.text() != "—" else "",
             )
             if p
         ]

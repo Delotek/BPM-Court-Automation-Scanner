@@ -1286,13 +1286,38 @@ def apply_excel_duplicate_check(
 # ------------------------------------------------------- §11 excluded naming
 
 
+# Internal rule-code → plain-English mapping, used by both the UI and the
+# pipeline so filenames and logs never expose raw rule identifiers like
+# ``J3_NOT_BRIEF_GENERIC`` or ``S8_FULL_ADDRESS``.
+_REASON_ALIASES: dict[str, str] = {
+    "J3_NOT_BRIEF_GENERIC": "brief type not in allowed list",
+    "Q7_STRICKEN": "stricken filing",
+    "Q7_REJECTED": "rejected filing",
+    "Q7_CONFIDENTIAL": "confidential filing",
+    "S8_FULL_ADDRESS": "full address in document body",
+    "P12_UNNECESSARY_ATTACHMENT": "unnecessary attachment/exhibit pages",
+    "P12_PHONE": "private phone/email in body",
+    "P12_EMAIL": "private phone/email in body",
+}
+
+
+def _humanize_reason(reason: str) -> str:
+    """Strip internal rule codes from a reason string and replace with plain English."""
+    if not reason:
+        return ""
+    for code, plain in _REASON_ALIASES.items():
+        reason = reason.replace(code, plain)
+    return reason.strip()
+
+
 def excluded_rename_suffix(stem: str, reason: str) -> str:
     """Map an EXCLUDE reason to the Job Aid §11 filename suffix.
 
     ``duplicate flagged in BPM - Duplicate Checking Excel`` →
-    ``dupindupcheckingexcel``; anything else keeps a slug of the reason.
+    ``dupindupcheckingexcel``; anything else keeps a slug of the plain-English reason.
     """
-    lowered = (reason or "").lower()
+    human = _humanize_reason(reason)
+    lowered = human.lower()
     if "duplicate checking" in lowered and "excel" in lowered:
         return "dupindupcheckingexcel"
     slug = re.sub(r"[^a-z0-9]+", " ", lowered).strip()
