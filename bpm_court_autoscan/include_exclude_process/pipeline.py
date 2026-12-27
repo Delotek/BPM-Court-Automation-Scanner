@@ -318,6 +318,36 @@ def run_auto_process(
                     if a.get("lexis_routed"):
                         stem = Path(a.get("src") or p.get("src")).stem
                         routed_sources.add(stem)
+                        # Emit the DupLA-routed PDF immediately so the UI shows it
+                        # in Step [2/5] instead of waiting for the (skipped) Pass 3.
+                        cite = p.get("lexis_citation") or a.get("lexis_citation")
+                        dst = p.get("dst") or a.get("lexis_dst")
+                        final_name = p.get("final_name") or (Path(dst).name if dst else f"{Path(p['src']).stem}-DupLA-{cite}.pdf")
+                        rec = {
+                            "src": str(p["src"]),
+                            "dst": str(dst) if dst else "",
+                            "category": "EXCLUDED",
+                            "decision": p.get("decision", "EXCLUDE"),
+                            "final_name": final_name,
+                            "reason": f"Lexis duplicate match ({cite})",
+                            "rules": p.get("record", {}).get("rules", []),
+                            "sticky_notes": False,
+                            "page_deletions": [],
+                            "redactions": [],
+                            "deleted_pages": [],
+                            "deleted_range": "",
+                            "lexis_cite": cite or "",
+                            "lexis_outcome": "DUP_LA",
+                            "lexis_citation": cite,
+                            "docket": a.get("docket"),
+                            "court": a.get("court"),
+                            "date": a.get("date"),
+                            "fields": a.get("fields", {}),
+                            "scanned_illegible": a.get("scanned_illegible", False),
+                        }
+                        results.append(rec)
+                        if on_item is not None:
+                            on_item(rec)
                 log("[2/5] Lexis duplicate check complete.", "SUCCESS")
 
     # Pass 3: copy/move and rename each PDF only after Lexis finishes.
@@ -391,6 +421,7 @@ def run_auto_process(
 
         # Gate 2: Auto-Delete Removable Attachment Pages (non-duplicates only).
         deleted_range = ""
+        deleted_pages_list: list[int] = []
         is_dupla = (lo in ("DUP_LA", "EXCLUDE_CONSOLIDATED")) or (lo == "NEEDS_REVIEW" and bool(cite))
         if (not is_dupla) and delete_appendix and dst_path is not None and Path(dst_path).is_file():
             try:
@@ -400,6 +431,7 @@ def run_auto_process(
                     n = delete_pdf_pages_safe(dst_path, tmp_dst, scan_res.pages_to_delete)
                     if tmp_dst.is_file():
                         tmp_dst.replace(dst_path)
+                    deleted_pages_list = list(scan_res.pages_to_delete or [])
                     deleted_range = format_page_ranges(scan_res.pages_to_delete)
                     reasons = "; ".join(f"p{pg}: {scan_res.reasons_by_page.get(pg,'')}" for pg in scan_res.pages_to_delete)
                     record["reason"] = (record.get("reason") or "") + " | AutoDelete: " + reasons
@@ -541,11 +573,14 @@ def run_auto_process(
             "category": final_category,
             "decision": decision,
             "final_name": final_name,
-            "reason": " | ".join(record["reasons"]) or audit.get("reason", ""),
+            "reason": (record.get("reason") or " | ".join(record.get("reasons", [])) or audit.get("reason", "")),
             "rules": record["rules"],
-            "sticky_notes": record["sticky_notes"],
+            "sticky_notes": bool(record["sticky_notes"]),
             "page_deletions": record["page_deletions"],
             "redactions": record["redactions"],
+            "deleted_pages": deleted_pages_list,
+            "deleted_range": deleted_range,
+            "lexis_cite": cite or "",
             "docket": audit.get("docket"),
             "court": audit.get("court"),
             "date": audit.get("date"),
@@ -716,6 +751,8 @@ def run_auto_process(
                 )
                 sticky_count += int(summary.get("count", 0))
                 r["sticky_written"] = True
+                if summary.get("count", 0):
+                    r["sticky_notes"] = True
                 log(
                     f"Sticky notes added to {dst.name}: {summary['count']}",
                     "SUCCESS",

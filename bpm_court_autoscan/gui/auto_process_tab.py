@@ -1227,6 +1227,53 @@ class AutoProcessTab(QWidget):
             for check_id, _ok, detail in failed[:5]:
                 self.append_log(f"  - {check_id}: {detail}", "WARNING")
 
+    def _normalize_record(self, record: dict[str, Any]) -> dict[str, Any]:
+        """Normalize incoming pipeline record keys so KPI cards and table always populate."""
+        r = dict(record)
+
+        # Category / status
+        raw_cat = (
+            r.get("category")
+            or r.get("status")
+            or r.get("action")
+            or r.get("folder")
+            or "UNKNOWN"
+        )
+        cat = str(raw_cat).strip().upper().replace(" ", "_")
+        if cat in ("INCLUDE", "APPROVED"):
+            cat = "INCLUDED"
+        elif cat in ("EXCLUDE", "DUPLA", "DUPLICATE"):
+            cat = "EXCLUDED"
+        elif cat in ("REVIEW", "MANUAL_REVIEW"):
+            cat = "NEEDS_REVIEW"
+        r["category"] = cat
+
+        # Final filename
+        if not r.get("final_name"):
+            dst = r.get("dst") or r.get("output_path") or r.get("src") or ""
+            r["final_name"] = Path(str(dst)).name if dst else ""
+
+        # Lexis (DupLA) cite
+        if not r.get("lexis_cite"):
+            r["lexis_cite"] = (
+                r.get("cite")
+                or r.get("dupla_cite")
+                or r.get("lexis_match")
+                or ""
+            )
+
+        # Deleted pages
+        if not r.get("deleted_pages"):
+            r["deleted_pages"] = r.get("deleted_page_numbers") or r.get("removed_pages") or []
+        if not r.get("deleted_range"):
+            r["deleted_range"] = r.get("deleted_summary") or ""
+
+        # Sticky notes flag
+        if "sticky_notes" not in r:
+            r["sticky_notes"] = bool(r.get("has_sticky_note") or r.get("sticky_note_added"))
+
+        return r
+
     def _on_processor_progress(self, current: int, total: int, _status: str) -> None:
         pct = int(current / total * 100) if total else 0
         self.progress_bar.setValue(pct)
@@ -1236,10 +1283,15 @@ class AutoProcessTab(QWidget):
         self.append_log(message, level)
 
     def _on_processor_item(self, record: dict[str, Any]) -> None:
-        self._records.append(record)
-        self._add_result_row(record)
+        normalized = self._normalize_record(record)
+        self._records.append(normalized)
+        self._add_result_row(normalized)
         self._update_kpi_cards()
         self._apply_filters()
+        # Scroll to the newly added row when it is visible under the active filter.
+        last_row = self.results_table.rowCount() - 1
+        if last_row >= 0 and not self.results_table.isRowHidden(last_row):
+            self.results_table.scrollToBottom()
 
     def _on_processor_finished(self, report: dict[str, Any]) -> None:
         self._elapsed_timer.stop()
@@ -1253,11 +1305,27 @@ class AutoProcessTab(QWidget):
             self.progress_bar.setValue(100)
             self.progress_label.setText("Auto-Process complete.")
             self.append_log("Auto-Process complete.", "SUCCESS")
-        metrics = report.get("metrics", {})
-        self.pdf_count_label.setText(f"{metrics.get('total', 0)} PDFs")
+
+        # Sync final records from report if present and non-empty
+        report_records = report.get("records") or report.get("results") or []
+        if report_records and not self._records:
+            self._records = [self._normalize_record(r) for r in report_records]
+
         self._refresh_results_table()
         self._update_kpi_cards()
         self._apply_filters()
+
+        # Fallback: if report has authoritative metrics and table is empty
+        metrics = report.get("metrics", {})
+        if not self._records and metrics:
+            self.card_total.set_value(str(metrics.get("total", 0)))
+            self.card_included.set_value(str(metrics.get("included", 0)))
+            self.card_excluded.set_value(str(metrics.get("excluded", 0)))
+            self.card_needs_review.set_value(str(metrics.get("needs_review", 0)))
+            self.card_cleaned.set_value(str(metrics.get("cleaned", 0)))
+            self.card_sticky.set_value(str(metrics.get("sticky", 0)))
+            self.pdf_count_label.setText(f"{metrics.get('total', 0)} PDFs")
+
         self._processor_worker = None
 
     def _on_processor_failed(self, error: str) -> None:
@@ -1309,6 +1377,7 @@ class AutoProcessTab(QWidget):
                 metrics["cleaned"] += 1
             if r.get("sticky_notes"):
                 metrics["sticky"] += 1
+
         self.card_total.set_value(str(metrics["total"]))
         self.card_included.set_value(str(metrics["included"]))
         self.card_excluded.set_value(str(metrics["excluded"]))
@@ -1351,6 +1420,8 @@ class AutoProcessTab(QWidget):
             raw = re.sub(r"LEXIS_ONLY_MODE\s*:\s*Pass 1 RuleEngine exclusions bypassed\s*\|?\s*", "", raw, flags=re.IGNORECASE)
         cleaned = _humanize_reason(raw).strip(" |")
         if not cleaned:
+            if raw:
+                return raw
             lexis_text = self._format_lexis_cell(record)
             if lexis_text.startswith("DupLA:"):
                 return "Lexis duplicate match"
