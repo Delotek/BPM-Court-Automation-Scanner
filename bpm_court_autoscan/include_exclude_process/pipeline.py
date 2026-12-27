@@ -20,7 +20,7 @@ from bpm_court_autoscan.include_exclude_process.batch_scanner import (
 )
 from bpm_court_autoscan.include_exclude_process.lexis_dup_check import (
     SEARCH_DELAY_S,
-    run_lexis_dup_stage,
+    check_duplicate,
 )
 from bpm_court_autoscan.include_exclude_process.pdf_audit import (
     classify_pdf_local,
@@ -286,75 +286,12 @@ def run_auto_process(
 
     log(f"[1/5] Metadata enumerated: {len(pending)} PDFs.", "SUCCESS")
 
-    # Pass 2: Run Lexis duplicate check FIRST, before any copy/move/rename.
-    if not stopped() and pending:
-        if not enable_lexis_dupla:
-            log("[LEXIS SKIPPED: Disabled in BPM Rules & Process Options]", "INFO")
-        elif lexis_session is None:
-            log("[LEXIS SKIPPED: no active session / not connected]", "ERROR")
-        else:
-            ctx = getattr(lexis_session, "context", None)
-            if ctx is None:
-                log("[LEXIS SKIPPED: session not ready]", "ERROR")
-            else:
-                log("[2/5] Running Lexis duplicate check (strict 5-field gate, docket-only, Method B OSI)...", "PROCESSING")
-                audits_for_lexis = [p["audit"] for p in pending]
-                run_lexis_dup_stage(lexis_session, audits_for_lexis, on_log=log, is_stopped=stopped,
-                                    pending=pending, mode=mode, processed_root=processed_root)
-                # propagate lexis outcome back into pending records
-                for p in pending:
-                    a = p["audit"]
-                    p["lexis_outcome"] = a.get("lexis_outcome")
-                    p["lexis_citation"] = a.get("lexis_citation")
-                    p["lexis_reason"] = a.get("lexis_reason")
-                    p["lexis_five_field"] = a.get("lexis_five_field")
-                    p["lexis_osi_method"] = a.get("lexis_osi_method")
-                # Seed routed_sources from Stage [2/5] persistent marker so
-                # Stage [3/5] never copies a DUP_LA PDF a second time.
-                # The lexis_dup_check.py sets audit["lexis_routed"] = True
-                # when it routes a DUP_LA PDF inside the ranked-rows loop.
-                for p in pending:
-                    a = p["audit"]
-                    if a.get("lexis_routed"):
-                        stem = Path(a.get("src") or p.get("src")).stem
-                        routed_sources.add(stem)
-                        # Emit the DupLA-routed PDF immediately so the UI shows it
-                        # in Step [2/5] instead of waiting for the (skipped) Pass 3.
-                        cite = p.get("lexis_citation") or a.get("lexis_citation")
-                        dst = p.get("dst") or a.get("lexis_dst")
-                        final_name = p.get("final_name") or (Path(dst).name if dst else f"{Path(p['src']).stem}-DupLA-{cite}.pdf")
-                        rec = {
-                            "src": str(p["src"]),
-                            "dst": str(dst) if dst else "",
-                            "category": "EXCLUDED",
-                            "decision": p.get("decision", "EXCLUDE"),
-                            "final_name": final_name,
-                            "reason": f"Lexis duplicate match ({cite})",
-                            "rules": p.get("record", {}).get("rules", []),
-                            "sticky_notes": False,
-                            "page_deletions": [],
-                            "redactions": [],
-                            "deleted_pages": [],
-                            "deleted_range": "",
-                            "lexis_cite": cite or "",
-                            "lexis_outcome": "DUP_LA",
-                            "lexis_citation": cite,
-                            "docket": a.get("docket"),
-                            "court": a.get("court"),
-                            "date": a.get("date"),
-                            "fields": a.get("fields", {}),
-                            "scanned_illegible": a.get("scanned_illegible", False),
-                        }
-                        results.append(rec)
-                        if on_item is not None:
-                            on_item(rec)
-                log("[2/5] Lexis duplicate check complete.", "SUCCESS")
-
-    # Pass 3: copy/move and rename each PDF only after Lexis finishes.
-    log("[3/5] Copying/moving PDFs into destination folders...", "PROCESSING")
+    # Single per-PDF loop: Lexis check + route + body check happen together per
+    # PDF so each result streams to the UI as soon as that PDF is done.
+    log("[2/5] Processing PDFs end-to-end (Lexis + route + body check per PDF)...", "PROCESSING")
     for p in pending:
         if stopped():
-            log("Stop requested — aborting Pass 3.", "WARNING")
+            log("Stop requested — aborting per-PDF loop.", "WARNING")
             break
         src = p["src"]
         # Guard: if this source PDF stem was already routed in this run,
@@ -363,20 +300,90 @@ def run_auto_process(
         # "expected 11, found 12" count inflation).
         stem = Path(src).stem
         if stem in routed_sources:
-            log(f"[3/5] Skipping already-routed source: {stem}", "INFO")
+            log(f"[2/5] Skipping already-routed source: {stem}", "INFO")
             p["routed"] = True
             continue
         routed_sources.add(stem)
-        audit = p["audit"]
         audit = p["audit"]
         record = p["record"]
         decision = p["decision"]
         final_category = p["final_category"]
         final_name = p["final_name"]
 
-        # Apply Lexis outcome to final category/name where applicable.
+        # --- Lexis DupLA check (per PDF) ------------------------------------
         lo = p.get("lexis_outcome")
         cite = p.get("lexis_citation")
+        if enable_lexis_dupla and lexis_session is not None and getattr(lexis_session, "context", None) is not None:
+            try:
+                outcome = check_duplicate(lexis_session, audit, log=log)
+            except Exception as exc:  # noqa: BLE001
+                log(f"Lexis check error on {src.name}: {type(exc).__name__}: {exc}", "ERROR")
+                outcome = {"outcome": "NEEDS_REVIEW", "citation": None, "reason": f"Lexis error: {exc}", "five_field": {}, "osi_method": "N/A"}
+            # persist outcome onto audit + pending
+            try:
+                audit["lexis_outcome"] = outcome.get("outcome")
+                audit["lexis_citation"] = outcome.get("citation")
+                audit["lexis_reason"] = outcome.get("reason")
+                audit["lexis_five_field"] = outcome.get("five_field")
+                audit["lexis_osi_method"] = outcome.get("osi_method")
+            except Exception:  # noqa: BLE001
+                pass
+            p["lexis_outcome"] = audit.get("lexis_outcome")
+            p["lexis_citation"] = audit.get("lexis_citation")
+            lo = p["lexis_outcome"]
+            cite = p["lexis_citation"]
+            # Route matched PDFs immediately and stream to UI.
+            if lo in ("DUP_LA", "EXCLUDE_CONSOLIDATED") or (lo in ("NEEDS_REVIEW", "NEEDS_REVIEW_OCR") and cite):
+                from bpm_court_autoscan.include_exclude_process.lexis_dup_check import _route_lexis_outcome
+                _route_lexis_outcome(audit, outcome, pending, processed_root, mode, 0, 1, log)
+                audit["lexis_routed"] = True
+                # refresh pending rec fields
+                for _pr in pending:
+                    if _pr.get("audit") is audit:
+                        final_category = _pr.get("final_category", "EXCLUDED")
+                        final_name = _pr.get("final_name", final_name)
+                        break
+                final_category = "EXCLUDED" if lo in ("DUP_LA", "EXCLUDE_CONSOLIDATED") else "NEEDS REVIEW"
+                if not final_name or final_name == p["final_name"]:
+                    cite_safe = str(cite or "").strip()
+                    if lo in ("DUP_LA", "EXCLUDE_CONSOLIDATED"):
+                        final_name = f"{Path(src.name).stem}-DupLA-{cite_safe}.pdf"
+                # Emit record immediately
+                rec = {
+                    "src": str(src),
+                    "dst": str(p.get("dst") or audit.get("lexis_dst") or ""),
+                    "category": final_category,
+                    "decision": decision,
+                    "final_name": final_name,
+                    "reason": f"Lexis duplicate match ({cite})" if lo in ("DUP_LA", "EXCLUDE_CONSOLIDATED") else (outcome.get("reason") or ""),
+                    "rules": record.get("rules", []),
+                    "sticky_notes": False,
+                    "page_deletions": [],
+                    "redactions": [],
+                    "deleted_pages": [],
+                    "deleted_range": "",
+                    "lexis_cite": cite or "",
+                    "lexis_outcome": lo,
+                    "lexis_citation": cite,
+                    "docket": audit.get("docket"),
+                    "court": audit.get("court"),
+                    "date": audit.get("date"),
+                    "fields": audit.get("fields", {}),
+                    "scanned_illegible": audit.get("scanned_illegible", False),
+                }
+                # fix dst from pending
+                for _pr in pending:
+                    if _pr.get("audit") is audit and _pr.get("dst"):
+                        rec["dst"] = str(_pr["dst"])
+                        rec["final_name"] = _pr.get("final_name") or rec["final_name"]
+                results.append(rec)
+                if on_item is not None:
+                    on_item(rec)
+                log(f"{decision} -> {final_category}: {src.name} -> {rec['final_name']}", "INFO")
+                continue
+
+        # Apply Lexis outcome to final category/name where applicable (non-routed).
+        cite = p.get("lexis_citation") or cite
         # Sanitize illegal Windows filename chars in citations.
         def _sanitize(s: str) -> str:
             for ch in '\\/:*?"<>|':

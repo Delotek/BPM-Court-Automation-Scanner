@@ -45,7 +45,6 @@ from bpm_court_autoscan.gui.worker import (
 )
 from bpm_court_autoscan.include_exclude_process.folder_verifier import (
     move_between_categories,
-    verify_output_folder,
 )
 from bpm_court_autoscan.include_exclude_process.lexis_profile import lexis_profile_dir
 from bpm_court_autoscan.include_exclude_process.pipeline import run_auto_process
@@ -191,7 +190,8 @@ class _StatusBadgeCell(QWidget):
             f"  padding: 3px 9px;"
             f"}}"
         )
-        layout.addWidget(pill, 0, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        layout.addStretch(1)
+        layout.addWidget(pill, 0, Qt.AlignmentFlag.AlignCenter)
         layout.addStretch(1)
 
 
@@ -303,13 +303,22 @@ class AutoProcessTab(QWidget):
         self._processor_worker: ProcessorWorker | None = None
         self._lexis_worker: LexisConnectWorker | LexisStatusWorker | None = None
 
+        # Per-process counters synchronized with the 3 BPM checkboxes
+        self._dupla_checked_count = 0
+        self._dupla_match_count = 0
+        self._attach_deleted_pages = 0
+        self._attach_cleaned_pdfs = 0
+        self._body_violation_count = 0
+        self._current_total_pdfs = 0
+        self._current_index = 0
+        self._current_status_text = ""
+
         self._build_ui()
         self.set_lexis_state("disconnected")
 
         # --- Wire up signals -------------------------------------------------
         self.run_btn.clicked.connect(self._on_run_requested)
         self.stop_btn.clicked.connect(self._on_stop_requested)
-        self.verify_btn.clicked.connect(self._on_verify_folder)
         self.open_pdf_btn.clicked.connect(self._open_selected_pdf)
         self.open_output_btn.clicked.connect(self._open_output_folder)
         self.exclude_btn.clicked.connect(self._exclude_selected)
@@ -492,10 +501,6 @@ class AutoProcessTab(QWidget):
         lexis_btn_row.addWidget(self.check_lexis_btn)
 
         lexis_btn_row.addStretch(1)
-        self.lexis_help_btn = QPushButton("?  Why / Help")
-        self.lexis_help_btn.setMinimumHeight(control_h)
-        self.lexis_help_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        lexis_btn_row.addWidget(self.lexis_help_btn)
         ll.addLayout(lexis_btn_row)
 
         col.addWidget(lexis_card)
@@ -656,13 +661,38 @@ class AutoProcessTab(QWidget):
 
         col.addWidget(rules_card)
 
-        # Action row: Run Auto-Process / Stop / Verify Folder
+        # Action row: Start Check & Sort / Stop
         run_row = QHBoxLayout()
         run_row.setSpacing(8)
-        self.run_btn = QPushButton("▶  Run Auto-Process")
+        self.run_btn = QPushButton("▶  Start Check && Sort")
         self.run_btn.setObjectName("PrimaryButton")
         self.run_btn.setMinimumHeight(control_h)
         self.run_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.run_btn.setStyleSheet(
+            "QPushButton#PrimaryButton {"
+            "  background-color: #10b981;"
+            "  border: 1px solid #34d399;"
+            "  border-radius: 6px;"
+            "  color: #052e16;"
+            "  font-size: 12px;"
+            "  font-weight: 700;"
+            "  padding: 0px 16px;"
+            "}"
+            "QPushButton#PrimaryButton:hover {"
+            "  background-color: #34d399;"
+            "  border-color: #6ee7b7;"
+            "  color: #022c22;"
+            "}"
+            "QPushButton#PrimaryButton:pressed {"
+            "  background-color: #059669;"
+            "  border-color: #10b981;"
+            "}"
+            "QPushButton#PrimaryButton:disabled {"
+            "  background-color: #1e293b;"
+            "  border-color: #334155;"
+            "  color: #64748b;"
+            "}"
+        )
         self.run_btn.clicked.connect(self.run_requested.emit)
         run_row.addWidget(self.run_btn)
 
@@ -673,14 +703,10 @@ class AutoProcessTab(QWidget):
         self.stop_btn.clicked.connect(self.stop_requested.emit)
         run_row.addWidget(self.stop_btn)
 
-        self.verify_btn = QPushButton("✓  Verify Folder")
-        self.verify_btn.setMinimumHeight(control_h)
-        self.verify_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        run_row.addWidget(self.verify_btn)
         run_row.addStretch(1)
         col.addLayout(run_row)
 
-        # 4. Scan Progress card with popup expand button (matching CollectTab)
+        # 4. Scan Progress card with live 3-process telemetry & square expand button
         progress_card = QFrame()
         progress_card.setObjectName("PanelFrame")
         pl = QVBoxLayout(progress_card)
@@ -689,12 +715,11 @@ class AutoProcessTab(QWidget):
 
         prog_hdr = QHBoxLayout()
         prog_hdr.setSpacing(8)
-        self.progress_label = QLabel("Idle — select a batch folder and click Run Auto-Process")
+        self.progress_label = QLabel("Idle — select a batch folder and click Start Check & Sort")
         self.progress_label.setStyleSheet(
             "color: #cbd5e1; font-size: 11px; font-weight: 600; background: transparent;"
         )
-        prog_hdr.addWidget(self.progress_label)
-        prog_hdr.addStretch(1)
+        prog_hdr.addWidget(self.progress_label, 1)
 
         self.progress_meta = QLabel("00:00  •  0%")
         self.progress_meta.setStyleSheet(
@@ -710,10 +735,12 @@ class AutoProcessTab(QWidget):
             "QPushButton {"
             "  background-color: #212936;"
             "  border: 1px solid #2e3848;"
-            "  border-radius: 5px;"
+            "  border-radius: 6px;"
             "  color: #cbd5e1;"
             "  font-size: 12px;"
-            "  font-weight: 600;"
+            "  font-weight: 700;"
+            "  min-width: 24px; max-width: 24px;"
+            "  min-height: 24px; max-height: 24px;"
             "  padding: 0px;"
             "}"
             "QPushButton:hover {"
@@ -744,8 +771,32 @@ class AutoProcessTab(QWidget):
         )
         pl.addWidget(self.progress_bar)
 
+        steps_row = QHBoxLayout()
+        steps_row.setSpacing(6)
+        self._step_pill_dupla = QLabel()
+        self._step_pill_attach = QLabel()
+        self._step_pill_body = QLabel()
+        for lbl in (self._step_pill_dupla, self._step_pill_attach, self._step_pill_body):
+            lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            lbl.setWordWrap(True)
+            steps_row.addWidget(lbl, 1)
+        pl.addLayout(steps_row)
+
+        self.progress_detail_lbl = QLabel(
+            "DupLA: ready  •  Attachments: ready  •  Body Rules: ready"
+        )
+        self.progress_detail_lbl.setWordWrap(True)
+        self.progress_detail_lbl.setStyleSheet(
+            "color: #94a3b8; font-size: 10px; background: transparent; border: none;"
+        )
+        pl.addWidget(self.progress_detail_lbl)
+
         col.addWidget(progress_card)
         col.addStretch(1)
+
+        for chk in (self.chk_lexis_dupla, self.chk_delete_appendix, self.chk_exclude_body):
+            chk.toggled.connect(self._refresh_process_telemetry)
+        self._refresh_process_telemetry()
 
         return container
 
@@ -826,7 +877,7 @@ class AutoProcessTab(QWidget):
             cards_row.addWidget(card, 1)
         layout.addLayout(cards_row)
 
-        # 3. Clean two-row toolbar: (a) Filter + Search + Count, (b) Row Actions
+        # 3. Clean two-row toolbar: (a) Filter + Search, (b) Row Actions
         toolbar_frame = QFrame()
         toolbar_frame.setStyleSheet(
             "QFrame {"
@@ -839,7 +890,7 @@ class AutoProcessTab(QWidget):
         tb.setContentsMargins(10, 8, 10, 8)
         tb.setSpacing(8)
 
-        # Row A: Filter + Search + PDF Count pill
+        # Row A: Filter + Search
         filter_row = QHBoxLayout()
         filter_row.setSpacing(8)
 
@@ -869,24 +920,9 @@ class AutoProcessTab(QWidget):
         self.search_edit.setClearButtonEnabled(True)
         filter_row.addWidget(self.search_edit, 1)
 
-        self.pdf_count_label = QLabel("0 PDFs")
-        self.pdf_count_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.pdf_count_label.setFixedHeight(26)
-        self.pdf_count_label.setStyleSheet(
-            "QLabel {"
-            "  background-color: #1e293b;"
-            "  border: 1px solid #334155;"
-            "  border-radius: 13px;"
-            "  color: #cbd5e1;"
-            "  font-size: 11px;"
-            "  font-weight: 600;"
-            "  padding: 0px 10px;"
-            "}"
-        )
-        filter_row.addWidget(self.pdf_count_label)
         tb.addLayout(filter_row)
 
-        # Row B: Selected row actions (Open Output moved into Quick Review's spot)
+        # Row B: Selected row actions
         action_row = QHBoxLayout()
         action_row.setSpacing(8)
 
@@ -936,15 +972,15 @@ class AutoProcessTab(QWidget):
 
         layout.addWidget(toolbar_frame)
 
-        # 4. Results table (5 clean columns matching mockup: zero overlap)
+        # 4. Results table (5 clean columns + styled '#' numbering column)
         self.results_table = QTableWidget(0, 5)
         self.results_table.setHorizontalHeaderLabels(
             [
                 "Status",
-                "Final Filename",
+                "Filename",
                 "Lexis (DupLA)",
                 "Deleted Pages",
-                "Body Violation / Reason",
+                "Reason",
             ]
         )
         self.results_table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
@@ -953,11 +989,15 @@ class AutoProcessTab(QWidget):
         self.results_table.setAlternatingRowColors(True)
         self.results_table.setShowGrid(False)
         self.results_table.setWordWrap(True)
-        self.results_table.verticalHeader().setVisible(False)
-        self.results_table.verticalHeader().setSectionResizeMode(
-            QHeaderView.ResizeMode.ResizeToContents
-        )
-        self.results_table.verticalHeader().setMinimumSectionSize(42)
+        self.results_table.verticalHeader().setVisible(True)
+        self.results_table.setCornerButtonEnabled(False)
+
+        v_header = self.results_table.verticalHeader()
+        v_header.setDefaultAlignment(Qt.AlignmentFlag.AlignCenter)
+        v_header.setFixedWidth(40)
+        v_header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        v_header.setMinimumSectionSize(44)
+
         self.results_table.setStyleSheet(
             "QTableWidget {"
             "  background-color: #121822;"
@@ -966,36 +1006,79 @@ class AutoProcessTab(QWidget):
             "  border-radius: 8px;"
             "  color: #e2e8f0;"
             "  font-size: 12px;"
+            "  outline: none;"
             "}"
             "QTableWidget::item {"
             "  padding: 6px 10px;"
             "  border-bottom: 1px solid #1e2736;"
+            "  border-right: 1px solid #1b2432;"
             "}"
             "QTableWidget::item:selected {"
             "  background-color: #1e3a5f;"
             "  color: #f8fafc;"
             "}"
-            "QHeaderView::section {"
+            "QTableWidget::item:hover {"
+            "  background-color: #1b2638;"
+            "}"
+            "QHeaderView::section:horizontal {"
             "  background-color: #1a212e;"
             "  color: #cbd5e1;"
             "  font-size: 11px;"
-            "  font-weight: 600;"
-            "  padding: 8px 10px;"
+            "  font-weight: 700;"
+            "  padding: 9px 10px;"
             "  border: none;"
             "  border-bottom: 1px solid #2e3848;"
             "  border-right: 1px solid #252f3f;"
             "}"
+            "QHeaderView::section:horizontal:last {"
+            "  border-right: none;"
+            "}"
+            "QHeaderView::section:vertical {"
+            "  background-color: #151c27;"
+            "  color: #94a3b8;"
+            "  font-size: 11px;"
+            "  font-weight: 600;"
+            "  padding: 0px 4px;"
+            "  border: none;"
+            "  border-bottom: 1px solid #1e2736;"
+            "  border-right: 1px solid #252f3f;"
+            "}"
+            "QTableCornerButton::section {"
+            "  background-color: #1a212e;"
+            "  border: none;"
+            "  border-bottom: 1px solid #2e3848;"
+            "  border-right: 1px solid #252f3f;"
+            "  border-top-left-radius: 7px;"
+            "}"
         )
+
+        # Overlay a crisp centered '#' label in the top-left corner cell
+        corner_lbl = QLabel("#", self.results_table)
+        corner_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        corner_lbl.setGeometry(1, 1, 39, 32)
+        corner_lbl.setStyleSheet(
+            "QLabel {"
+            "  color: #cbd5e1;"
+            "  font-size: 11px;"
+            "  font-weight: 700;"
+            "  background: transparent;"
+            "  border: none;"
+            "}"
+        )
+        corner_lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+        self._table_corner_lbl = corner_lbl
+
         hdr_view = self.results_table.horizontalHeader()
         hdr_view.setStretchLastSection(True)
+        hdr_view.setMinimumHeight(33)
         hdr_view.setSectionResizeMode(0, QHeaderView.ResizeMode.Fixed)
         hdr_view.setSectionResizeMode(1, QHeaderView.ResizeMode.Interactive)
         hdr_view.setSectionResizeMode(2, QHeaderView.ResizeMode.Interactive)
         hdr_view.setSectionResizeMode(3, QHeaderView.ResizeMode.Interactive)
         hdr_view.setSectionResizeMode(4, QHeaderView.ResizeMode.Stretch)
-        self.results_table.setColumnWidth(0, 120)
-        self.results_table.setColumnWidth(1, 215)
-        self.results_table.setColumnWidth(2, 165)
+        self.results_table.setColumnWidth(0, 118)
+        self.results_table.setColumnWidth(1, 225)
+        self.results_table.setColumnWidth(2, 175)
         self.results_table.setColumnWidth(3, 145)
         self.results_table.itemSelectionChanged.connect(self._update_detail_box)
         layout.addWidget(self.results_table, 1)
@@ -1101,7 +1184,145 @@ class AutoProcessTab(QWidget):
         self.set_lexis_state("error", error)
         self.append_log(f"Lexis status check failed: {error}", "ERROR")
 
-    # ------------------------------------------------------------------ Run / Stop / Verify
+    # ------------------------------------------------------------------ Run / Stop
+
+    def _set_step_pill(self, label: QLabel, text: str, state: str) -> None:
+        """Style a compact process-step pill: 'disabled' | 'idle' | 'active' | 'done'."""
+        styles = {
+            "disabled": ("#64748b", "#141a24", "#242e3d"),
+            "idle":     ("#94a3b8", "#151c27", "#2a3546"),
+            "active":   ("#38bdf8", "rgba(56, 189, 248, 0.14)", "#0284c7"),
+            "done":     ("#34d399", "rgba(16, 185, 129, 0.14)", "#065f46"),
+        }
+        fg, bg, border = styles.get(state, styles["idle"])
+        label.setText(text)
+        label.setStyleSheet(
+            f"QLabel {{"
+            f"  color: {fg};"
+            f"  background-color: {bg};"
+            f"  border: 1px solid {border};"
+            f"  border-radius: 5px;"
+            f"  font-size: 10px;"
+            f"  font-weight: 600;"
+            f"  padding: 3px 6px;"
+            f"}}"
+        )
+
+    def _recompute_process_counters(self) -> None:
+        dupla_checked = 0
+        dupla_matches = 0
+        attach_pages = 0
+        attach_pdfs = 0
+        body_violations = 0
+
+        for r in self._records:
+            cite = str(r.get("lexis_cite") or r.get("cite") or "").strip()
+            reason = str(r.get("reason") or "").lower()
+            cat = str(r.get("category") or "").upper()
+            pages = r.get("deleted_pages")
+            deleted_range = str(r.get("deleted_range") or "").strip()
+
+            if self.chk_lexis_dupla.isChecked():
+                dupla_checked += 1
+                if cite or "lexis duplicate" in reason or "dupla" in reason:
+                    dupla_matches += 1
+
+            page_cnt = len(pages) if isinstance(pages, (list, tuple)) else (1 if deleted_range else 0)
+            if page_cnt > 0:
+                attach_pdfs += 1
+                attach_pages += page_cnt
+
+            if cat == "EXCLUDED" and not (cite or "lexis duplicate" in reason):
+                if any(k in reason for k in ("address", "pii", "illegible", "body", "violation", "victim", "graphic")):
+                    body_violations += 1
+                elif reason and reason != "n/a":
+                    body_violations += 1
+
+        self._dupla_checked_count = dupla_checked
+        self._dupla_match_count = dupla_matches
+        self._attach_deleted_pages = attach_pages
+        self._attach_cleaned_pdfs = attach_pdfs
+        self._body_violation_count = body_violations
+
+    def _refresh_process_telemetry(
+        self,
+        current_status: str = "",
+        *,
+        running: bool = False,
+        finished: bool = False,
+        stopped: bool = False,
+    ) -> None:
+        """Synchronize the 3 step pills and detail line with the 3 BPM checkboxes & counts."""
+        self._recompute_process_counters()
+        s = (current_status or self._current_status_text or "").lower()
+
+        dupla_on = self.chk_lexis_dupla.isChecked()
+        attach_on = self.chk_delete_appendix.isChecked()
+        body_on = self.chk_exclude_body.isChecked()
+
+        dupla_active = running and any(k in s for k in ("dupla", "lexis", "cdp", "match"))
+        attach_active = running and any(k in s for k in ("attach", "appendix", "delet", "clean", "page"))
+        body_active = running and any(k in s for k in ("body", "pii", "address", "illegible", "rule", "scan"))
+
+        if not dupla_on:
+            self._set_step_pill(self._step_pill_dupla, "— 1. DupLA (Off)", "disabled")
+            dupla_summary = "DupLA: off"
+        elif finished:
+            self._set_step_pill(
+                self._step_pill_dupla, f"✓ 1. DupLA ({self._dupla_match_count} dup)", "done"
+            )
+            dupla_summary = f"DupLA: {self._dupla_match_count}/{self._dupla_checked_count} matched"
+        elif dupla_active:
+            self._set_step_pill(self._step_pill_dupla, "● 1. DupLA Check", "active")
+            dupla_summary = f"DupLA: checking ({self._dupla_match_count} dup)"
+        else:
+            self._set_step_pill(self._step_pill_dupla, "○ 1. DupLA Check", "idle")
+            dupla_summary = "DupLA: ready"
+
+        if not attach_on:
+            self._set_step_pill(self._step_pill_attach, "— 2. Attachments (Off)", "disabled")
+            attach_summary = "Attachments: off"
+        elif finished:
+            self._set_step_pill(
+                self._step_pill_attach,
+                f"✓ 2. Attachments (-{self._attach_deleted_pages}p)",
+                "done",
+            )
+            attach_summary = (
+                f"Attachments: {self._attach_deleted_pages} page(s) removed in {self._attach_cleaned_pdfs} PDF(s)"
+            )
+        elif attach_active:
+            self._set_step_pill(self._step_pill_attach, "● 2. Attachments", "active")
+            attach_summary = f"Attachments: cleaning (-{self._attach_deleted_pages}p)"
+        else:
+            self._set_step_pill(self._step_pill_attach, "○ 2. Attachments", "idle")
+            attach_summary = "Attachments: ready"
+
+        if not body_on:
+            self._set_step_pill(self._step_pill_body, "— 3. Body Rules (Off)", "disabled")
+            body_summary = "Body Rules: off"
+        elif finished:
+            self._set_step_pill(
+                self._step_pill_body,
+                f"✓ 3. Body Rules ({self._body_violation_count} excl)",
+                "done",
+            )
+            body_summary = f"Body Rules: {self._body_violation_count} violation(s)"
+        elif body_active:
+            self._set_step_pill(self._step_pill_body, "● 3. Body Rules", "active")
+            body_summary = f"Body Rules: scanning ({self._body_violation_count} excl)"
+        else:
+            self._set_step_pill(self._step_pill_body, "○ 3. Body Rules", "idle")
+            body_summary = "Body Rules: ready"
+
+        if stopped:
+            self.progress_detail_lbl.setText(
+                f"Stopped early  •  {dupla_summary}  •  {attach_summary}  •  {body_summary}"
+            )
+        else:
+            self.progress_detail_lbl.setText(
+                f"{dupla_summary}  •  {attach_summary}  •  {body_summary}"
+            )
 
     def _tick_elapsed(self) -> None:
         self._elapsed_seconds += 1
@@ -1150,6 +1371,15 @@ class AutoProcessTab(QWidget):
             return
 
         self._records.clear()
+        self._dupla_checked_count = 0
+        self._dupla_match_count = 0
+        self._attach_deleted_pages = 0
+        self._attach_cleaned_pdfs = 0
+        self._body_violation_count = 0
+        self._current_total_pdfs = len(pdfs)
+        self._current_index = 0
+        self._current_status_text = ""
+
         self.results_table.setRowCount(0)
         self._update_kpi_cards()
         self._apply_filters()
@@ -1157,10 +1387,11 @@ class AutoProcessTab(QWidget):
         self.run_btn.setEnabled(False)
         self.stop_btn.setEnabled(True)
         self.progress_bar.setValue(0)
-        self.progress_label.setText("Running Auto-Process...")
+        self.progress_label.setText(f"Starting 0/{len(pdfs)} PDF(s)...")
         self._elapsed_seconds = 0
         self.progress_meta.setText("00:00  •  0%")
         self._elapsed_timer.start()
+        self._refresh_process_telemetry(running=True)
 
         mode_text = self.processed_dir()
         if mode_text.startswith("Sort In-Place"):
@@ -1194,38 +1425,6 @@ class AutoProcessTab(QWidget):
             self.append_log("Stop requested — finishing current PDF, then halting.", "WARNING")
         if self._lexis_worker is not None and self._lexis_worker.isRunning():
             self._lexis_worker.request_stop()
-
-    def _on_verify_folder(self) -> None:
-        root, err = self._resolve_output_root()
-        if err or not Path(root).is_dir():
-            QMessageBox.warning(
-                self,
-                "Verify Folder",
-                err or f"Output folder does not exist: {root}",
-            )
-            return
-        self.append_log(f"Verifying output folder: {root}", "PROCESSING")
-        try:
-            verification = verify_output_folder(root, chk_clean_mode=self.chk_clean_mode.isChecked())
-        except Exception as exc:  # noqa: BLE001
-            self.append_log(f"Verification error: {type(exc).__name__}: {exc}", "ERROR")
-            return
-        metrics = verification.get("metrics", {})
-        self.card_total.set_value(str(metrics.get("total", 0)))
-        self.card_included.set_value(str(metrics.get("included", 0)))
-        self.card_excluded.set_value(str(metrics.get("excluded", 0)))
-        self.card_needs_review.set_value(str(metrics.get("needs_review", 0)))
-        self.card_cleaned.set_value(str(metrics.get("cleaned", 0)))
-        self.card_sticky.set_value(str(metrics.get("sticky", 0)))
-        self.pdf_count_label.setText(f"{verification.get('total_pdfs', 0)} PDFs")
-        checks = verification.get("checks", [])
-        failed = [c for c in checks if not c[1]]
-        if verification["ok"]:
-            self.append_log(f"Verification PASSED: {verification.get('total_pdfs', 0)} PDFs reconcile.", "SUCCESS")
-        else:
-            self.append_log(f"Verification found {len(failed)} issue(s):", "WARNING")
-            for check_id, _ok, detail in failed[:5]:
-                self.append_log(f"  - {check_id}: {detail}", "WARNING")
 
     def _normalize_record(self, record: dict[str, Any]) -> dict[str, Any]:
         """Normalize incoming pipeline record keys so KPI cards and table always populate."""
@@ -1274,10 +1473,18 @@ class AutoProcessTab(QWidget):
 
         return r
 
-    def _on_processor_progress(self, current: int, total: int, _status: str) -> None:
+    def _on_processor_progress(self, current: int, total: int, status: str) -> None:
         pct = int(current / total * 100) if total else 0
+        self._current_index = current
+        self._current_total_pdfs = total
+        self._current_status_text = status or ""
         self.progress_bar.setValue(pct)
-        self.progress_meta.setText(f"{self._elapsed_seconds // 60:02d}:{self._elapsed_seconds % 60:02d}  •  {pct}%")
+        detail = f" — {status}" if status else ""
+        self.progress_label.setText(f"Processing {current}/{total}{detail}")
+        self.progress_meta.setText(
+            f"{self._elapsed_seconds // 60:02d}:{self._elapsed_seconds % 60:02d}  •  {pct}%"
+        )
+        self._refresh_process_telemetry(current_status=status, running=True)
 
     def _on_processor_log(self, message: str, level: str) -> None:
         self.append_log(message, level)
@@ -1288,10 +1495,12 @@ class AutoProcessTab(QWidget):
         self._add_result_row(normalized)
         self._update_kpi_cards()
         self._apply_filters()
+        self._refresh_process_telemetry(running=True)
         # Scroll to the newly added row when it is visible under the active filter.
         last_row = self.results_table.rowCount() - 1
         if last_row >= 0 and not self.results_table.isRowHidden(last_row):
             self.results_table.scrollToBottom()
+        self.results_table.viewport().update()
 
     def _on_processor_finished(self, report: dict[str, Any]) -> None:
         self._elapsed_timer.stop()
@@ -1314,6 +1523,7 @@ class AutoProcessTab(QWidget):
         self._refresh_results_table()
         self._update_kpi_cards()
         self._apply_filters()
+        self._refresh_process_telemetry(finished=not stopped, stopped=stopped)
 
         # Fallback: if report has authoritative metrics and table is empty
         metrics = report.get("metrics", {})
@@ -1324,7 +1534,6 @@ class AutoProcessTab(QWidget):
             self.card_needs_review.set_value(str(metrics.get("needs_review", 0)))
             self.card_cleaned.set_value(str(metrics.get("cleaned", 0)))
             self.card_sticky.set_value(str(metrics.get("sticky", 0)))
-            self.pdf_count_label.setText(f"{metrics.get('total', 0)} PDFs")
 
         self._processor_worker = None
 
@@ -1333,6 +1542,7 @@ class AutoProcessTab(QWidget):
         self.run_btn.setEnabled(True)
         self.stop_btn.setEnabled(False)
         self.progress_label.setText("Auto-Process failed.")
+        self._refresh_process_telemetry()
         self.append_log(f"Auto-Process failed: {error}", "ERROR")
         self._processor_worker = None
 
@@ -1385,17 +1595,29 @@ class AutoProcessTab(QWidget):
         self.card_cleaned.set_value(str(metrics["cleaned"]))
         self.card_sticky.set_value(str(metrics["sticky"]))
 
+    def _format_filename_cell(self, record: dict[str, Any]) -> str:
+        """Return original filename stem before renaming (no .pdf extension)."""
+        src = str(record.get("src") or "").strip()
+        if src:
+            return Path(src).stem
+        final_name = str(record.get("final_name") or "").strip()
+        stem = Path(final_name).stem if final_name else ""
+        stem = re.split(
+            r"(?:[-_]DupLA[-_\s]+|\s+-\s+)", stem, maxsplit=1, flags=re.IGNORECASE
+        )[0]
+        return stem.strip()
+
     def _format_lexis_cell(self, record: dict[str, Any]) -> str:
-        """Build clean text for the Lexis (DupLA) column."""
+        """Build clean text for the Lexis (DupLA) column without 'DupLA:' prefix."""
         if not self.chk_lexis_dupla.isChecked():
             return "Skipped"
         cite = str(record.get("lexis_cite") or record.get("cite") or "").strip()
         if cite:
-            return f"DupLA: {cite}"
+            return cite
         final_name = str(record.get("final_name") or "")
         m = re.search(r"(?:[-_]DupLA[-_\s]+)(.+?)\.pdf$", final_name, re.IGNORECASE)
         if m:
-            return f"DupLA: {m.group(1).strip()}"
+            return m.group(1).strip()
         return "No Match"
 
     def _format_deleted_cell(self, record: dict[str, Any]) -> str:
@@ -1414,18 +1636,25 @@ class AutoProcessTab(QWidget):
         return "None"
 
     def _format_reason_cell(self, record: dict[str, Any]) -> str:
-        """Build plain-English text for the Body Violation / Reason column."""
+        """Return plain-English violation reason, or 'N/A' for Lexis DupLA matches."""
         raw = str(record.get("reason") or "").strip()
         if "LEXIS_ONLY_MODE" in raw:
-            raw = re.sub(r"LEXIS_ONLY_MODE\s*:\s*Pass 1 RuleEngine exclusions bypassed\s*\|?\s*", "", raw, flags=re.IGNORECASE)
+            raw = re.sub(
+                r"LEXIS_ONLY_MODE\s*:\s*Pass 1 RuleEngine exclusions bypassed\s*\|?\s*",
+                "",
+                raw,
+                flags=re.IGNORECASE,
+            )
+        # Leave Body Violation / Reason as N/A when the row is a Lexis DupLA match
+        if raw.lower().startswith("lexis duplicate match"):
+            return "N/A"
         cleaned = _humanize_reason(raw).strip(" |")
+        # Remove leading "Body violation:" prefix for cleaner display
+        cleaned = re.sub(r"^\s*body\s+violation\s*:\s*", "", cleaned, flags=re.IGNORECASE)
         if not cleaned:
             if raw:
-                return raw
-            lexis_text = self._format_lexis_cell(record)
-            if lexis_text.startswith("DupLA:"):
-                return "Lexis duplicate match"
-            return "—"
+                return re.sub(r"^\s*body\s+violation\s*:\s*", "", raw, flags=re.IGNORECASE).strip() or "N/A"
+            return "N/A"
         return cleaned
 
     def _add_result_row(self, record: dict[str, Any]) -> None:
@@ -1433,7 +1662,8 @@ class AutoProcessTab(QWidget):
         self.results_table.insertRow(row)
 
         folder = (record.get("category") or "UNKNOWN").upper()
-        final_name = str(record.get("final_name") or "")
+        display_name = self._format_filename_cell(record)
+        final_name = str(record.get("final_name") or display_name)
         lexis_text = self._format_lexis_cell(record)
         deleted_text = self._format_deleted_cell(record)
         reason_text = self._format_reason_cell(record)
@@ -1445,7 +1675,7 @@ class AutoProcessTab(QWidget):
         self.results_table.setCellWidget(row, 0, _StatusBadgeCell(folder, self.results_table))
 
         # Columns 1–4
-        name_item = QTableWidgetItem(final_name)
+        name_item = QTableWidgetItem(display_name)
         name_item.setData(Qt.ItemDataRole.UserRole, record)
         name_item.setToolTip(final_name)
         self.results_table.setItem(row, 1, name_item)
@@ -1470,7 +1700,7 @@ class AutoProcessTab(QWidget):
     def _apply_filters(self) -> None:
         category = self.filter_combo.currentText().upper()
         query = self.search_edit.text().strip().lower()
-        visible = 0
+        visible_idx = 0
         for row in range(self.results_table.rowCount()):
             name_item = self.results_table.item(row, 1)
             record = (name_item.data(Qt.ItemDataRole.UserRole) if name_item else None) or {}
@@ -1491,9 +1721,12 @@ class AutoProcessTab(QWidget):
                 show = query in haystack
             self.results_table.setRowHidden(row, not show)
             if show:
-                visible += 1
-        total = self.results_table.rowCount()
-        self.pdf_count_label.setText(f"{visible} PDFs" if visible == total else f"{visible} / {total} PDFs")
+                visible_idx += 1
+                num_item = QTableWidgetItem(str(visible_idx))
+                num_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+                self.results_table.setVerticalHeaderItem(row, num_item)
+            else:
+                self.results_table.setVerticalHeaderItem(row, QTableWidgetItem(""))
 
     def _on_row_selection_changed(self) -> None:
         has_selection = bool(self.results_table.selectionModel().selectedRows())
@@ -1595,6 +1828,7 @@ class AutoProcessTab(QWidget):
         self._refresh_results_table()
         self._apply_filters()
         self._update_kpi_cards()
+        self._refresh_process_telemetry()
         self.append_log(f"Moved {src.name} → {target_category}/", "INFO")
 
     def _exclude_selected(self) -> None:
@@ -1739,7 +1973,7 @@ class AutoProcessTab(QWidget):
                 fname.text() if fname else "",
                 f"Lexis: {lexis_col.text()}" if lexis_col else "",
                 f"Deleted: {deleted_col.text()}" if deleted_col and deleted_col.text() != "None" else "",
-                reason_col.text() if reason_col and reason_col.text() != "—" else "",
+                reason_col.text() if reason_col and reason_col.text() not in ("—", "N/A") else "",
             )
             if p
         ]
