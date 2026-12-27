@@ -4,7 +4,8 @@ Implements the recon-verified workflow:
   * Docket-only search (no -MR, no party-name fallback).
   * 3-step filter setup via apply_lexis_filters().
   * Reuse #searchTerms on the results page for PDFs 2..N.
-  * Flexible Document Title open gate (Brief Type + Role; party names optional).
+  * Flexible Document Title + Docket open gate (Docket + Brief Type + Role;
+    party names optional).
   * Open matching result rows via a#title_sr{N}.
   * Read the Document view body text and verify all 5 fields:
       Court Name, Docket Number, Party Names, Document Title, Document Date.
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import re
 import time
+from pathlib import Path
 from typing import Any, Callable
 
 from bpm_court_autoscan.include_exclude_process.lexis_browser import (
@@ -32,6 +34,78 @@ LogFn = Callable[[str, str], None]
 SEARCH_DELAY_S = 2.0
 RESULTS_TIMEOUT_S = 20.0
 READY_WAIT_S = 30.0
+
+# ---------------------------------------------------------------------------
+# Optional heavy libraries — imported once with availability flags so this
+# module never fails to import and never re-initializes a heavy runtime per PDF.
+# ---------------------------------------------------------------------------
+try:
+    from rapidfuzz import fuzz as _rf_fuzz  # type: ignore[import-not-found]
+    _HAVE_RAPIDFUZZ = True
+except ImportError:  # pragma: no cover - optional dependency
+    _rf_fuzz = None
+    _HAVE_RAPIDFUZZ = False
+
+try:
+    import pymupdf as _pymupdf  # modern name; avoids deprecated `fitz`
+    _HAVE_PYMUPDF = True
+except ImportError:  # pragma: no cover - optional dependency
+    try:
+        import fitz as _pymupdf  # deprecated fallback only when pymupdf missing
+        _HAVE_PYMUPDF = True
+    except ImportError:  # pragma: no cover - optional dependency
+        _pymupdf = None
+        _HAVE_PYMUPDF = False
+
+_rapidocr = None  # RapidOCR singleton, initialized lazily on first need
+_HAVE_RAPIDOCR = None  # None = not yet checked; True/False thereafter
+
+try:
+    import pdfplumber as _pdfplumber  # type: ignore[import-not-found]
+    _HAVE_PDFPLUMBER = True
+except ImportError:  # pragma: no cover - optional dependency
+    _pdfplumber = None
+    _HAVE_PDFPLUMBER = False
+
+# ---------------------------------------------------------------------------
+# Fuzzy scoring
+# ---------------------------------------------------------------------------
+
+
+def _fuzzy_score(a: str | None, b: str | None) -> float:
+    """0..100 similarity between two strings. rapidfuzz WRatio preferred,
+    difflib.SequenceMatcher as the fallback."""
+    if not a or not b:
+        return 0.0
+    if _HAVE_RAPIDFUZZ and _rf_fuzz is not None:
+        try:
+            return float(_rf_fuzz.WRatio(a, b))
+        except Exception:  # pragma: no cover - defensive
+            pass
+    import difflib
+
+    return float(difflib.SequenceMatcher(None, a, b).ratio() * 100.0)
+
+
+def _rapidocr_singleton():
+    """Lazy, cached RapidOCR singleton. Only initialized when a scanned PDF
+    actually needs OCR. Returns None when unavailable."""
+    global _rapidocr, _HAVE_RAPIDOCR
+    if _HAVE_RAPIDOCR is False:
+        return None
+    if _rapidocr is not None:
+        return _rapidocr
+    if _HAVE_RAPIDOCR is None:
+        try:
+            from rapidocr_onnxruntime import RapidOCR  # type: ignore[import-not-found]
+
+            _rapidocr = RapidOCR()
+            _HAVE_RAPIDOCR = True
+            return _rapidocr
+        except ImportError:  # pragma: no cover - optional dependency
+            _HAVE_RAPIDOCR = False
+            return None
+    return _rapidocr
 
 
 class LexisNotReady(RuntimeError):
@@ -73,7 +147,7 @@ def ensure_lexis_ready(session, *, log: LogFn | None = None) -> Any:
 # Docket suffixes that indicate a later/related filing but are NOT part of
 # the core case number. Only these are stripped for the SEARCH BOX; the stored
 # docket and 5-field verification keep the full string.
-_DOCKET_SUFFIXES = ("-MR", "-DG", "-CR", "-SC", "-AU", "-SP")
+_DOCKET_SUFFIXES = ("-MR", "-DG", "-CR", "-SC", "-AU", "-SP", "-ME")
 
 
 def _strip_mr(docket: str | None) -> str | None:
@@ -82,6 +156,8 @@ def _strip_mr(docket: str | None) -> str | None:
     if not docket:
         return None
     s = str(docket).strip().strip('"')
+    # Normalize Unicode dashes to ASCII hyphen.
+    s = s.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
     for suf in _DOCKET_SUFFIXES:
         if s.upper().endswith(suf):
             s = s[: -len(suf)].strip()
@@ -121,11 +197,28 @@ def detect_jurisdiction(audit: dict[str, Any]) -> str:
 
 def _parse_doc_view(body: str) -> dict[str, str | None]:
     fields: dict[str, str | None] = {}
-    fields["court"] = "COURT OF APPEALS OF KENTUCKY" if re.search(r"COURT OF APPEALS OF KENTUCKY", body) else None
-    m = re.search(r"(?:NO\.?|Case No\.?|CONSOLIDATED CASE NOS\.?)\s*[:]*\s*([0-9]{4}-CA-[0-9]+(?:-MR)?(?:\s*(?:and|,)\s*[0-9]{4}-CA-[0-9]+(?:-MR)?)*)", body, re.I)
-    fields["docket"] = m.group(1).strip() if m else None
-    m = re.search(r"([A-Z][A-Z .,'&-]+?)\s+v\.?\s+([A-Z][A-Z .,'&-]+?)(?=\n)", body)
-    fields["parties"] = m.group(0).strip() if m else None
+    m = re.search(r"COMMONWEALTH\s+OF\s+KENTUCKY\s*\n*\s*COURT\s+OF\s+APPEALS", body, re.I)
+    if m:
+        fields["court"] = "COMMONWEALTH OF KENTUCKY COURT OF APPEALS"
+    else:
+        m2 = re.search(r"COURT\s+OF\s+APPEALS", body, re.I)
+        fields["court"] = "COURT OF APPEALS" if m2 else None
+    body_nd = body.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+    m = re.search(r"(?:NO\.?|CASE\s+NO\.?|CONSOLIDATED CASE NOS\.?)\s*[:]*\s*([0-9]{4}-CA-[0-9]+(?:-MR|-ME|-DG|-CR|-SC|-AU|-SP)?(?:\s*(?:and|,)\s*[0-9]{4}-CA-[0-9]+(?:-MR|-ME|-DG|-CR|-SC|-AU|-SP)?)*)", body_nd, re.I | re.S)
+    if m:
+        fields["docket"] = m.group(1).strip()
+    else:
+        m_filed = re.search(r"Filed:\s*([0-9]{4}-CA-[0-9]{3,6}(?:-(?:MR|ME|DG|CR|SC|AU|SP))?)", body_nd, re.I)
+        if m_filed:
+            fields["docket"] = m_filed.group(1).strip()
+        else:
+            m_any = re.search(r"\b([0-9]{4}-CA-[0-9]{3,6}(?:-(?:MR|ME|DG|CR|SC|AU|SP))?)\b", body_nd, re.I)
+            fields["docket"] = m_any.group(1).strip() if m_any else None
+    m = re.search(r"([A-Z][A-Z .,'&\-\n]+?)\s+v\.?\s+([A-Z][A-Z .,'&\-\n]+?)(?=\s+ON REVIEW|\n\s*ON REVIEW|\n{2,}|$)", body, re.S)
+    if m:
+        fields["parties"] = re.sub(r"\s+", " ", m.group(0)).strip()
+    else:
+        fields["parties"] = None
     m = re.search(r"Title\s*\n\s*(.+?)(?:\n|$)", body)
     fields["title"] = m.group(1).strip() if m else None
     m = re.search(r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+\d{4}", body)
@@ -136,7 +229,13 @@ def _parse_doc_view(body: str) -> dict[str, str | None]:
 
 
 def _norm(s) -> str:
-    return (s or "").strip().lower()
+    if not s:
+        return ""
+    s = str(s)
+    s = s.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+    s = s.replace("\n", " ").replace("\r", " ").replace("\t", " ")
+    s = re.sub(r"\s+", " ", s).strip().lower()
+    return s
 
 
 def _strip_mr_suffix(docket: str | None) -> str | None:
@@ -196,7 +295,7 @@ def _brief_type_bucket(title: str | None) -> str | None:
         return "cross-appellee"
     if "appellant" in t:
         return "appellant"
-    if "appellee" in t:
+    if "appellee" in t or "commonwealth" in t:
         return "appellee"
     return None
 
@@ -210,6 +309,24 @@ def _brief_type_compatible(local_title: str | None, lexis_title: str | None) -> 
     if lb is None or xb is None:
         return True
     return lb == xb
+
+
+def _docket_open_gate_ok(local_docket: str | None, row_text: str | None) -> bool:
+    """Open-gate docket check on a search-result row.
+
+    - If the row text contains one or more KY docket numbers (YYYY-CA-NNNN),
+      require at least one normalized base docket to match local_docket.
+    - If the row text has NO docket number at all (common in compact Lexis
+      title links), allow it through so the full 5-field check runs after open.
+    """
+    local_base = _strip_mr(local_docket)
+    if not local_base or not row_text:
+        return True
+    rt = row_text.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+    found = re.findall(r"\b([0-9]{4}-CA-[0-9]{3,6}(?:-(?:MR|ME|DG|CR|SC|AU|SP))?)\b", rt, re.I)
+    if not found:
+        return True
+    return any((_strip_mr(d) or "").lower() == local_base.lower() for d in found)
 
 
 _MONTHS = {
@@ -253,6 +370,9 @@ def _norm_court(c: str | None) -> str:
     if not c:
         return ""
     s = str(c).lower()
+    s = s.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+    # Strip punctuation (keep word chars and spaces)
+    s = re.sub(r"[^\w\s]", " ", s)
     s = re.sub(r"\b(the|court|of|appeals|department|division)\b", " ", s)
     s = re.sub(r"\s+", " ", s).strip()
     # Sort words so word order doesn't matter
@@ -269,13 +389,23 @@ def _five_field_match(local: dict[str, Any], lexis: dict[str, str | None]) -> di
     local_date = local.get("date")
 
     res = {}
-    res["court"] = bool(local_court and lexis.get("court") and (_norm(local_court) in _norm(lexis["court"]) or _norm(lexis.get("court")) == _norm(local_court) or _norm_court(local_court) and _norm_court(local_court) in _norm_court(lexis.get("court"))))
-    # docket: lexis may include -MR or consolidated; compare base docket
+    res["court"] = bool(local_court and lexis.get("court") and (_norm_court(local_court) == _norm_court(lexis.get("court")) or _norm_court(local_court) in _norm_court(lexis.get("court")) or _norm_court(lexis.get("court")) in _norm_court(local_court)))
+    # docket: strip KY -MR/-ME suffixes and normalize unicode dashes on both sides
+    local_docket_base = _strip_mr(local_docket) if local_docket else None
     lexis_docket_base = _strip_mr(lexis.get("docket")) if lexis.get("docket") else None
-    res["docket"] = bool(local_docket and lexis_docket_base and local_docket.lower() in lexis_docket_base.lower())
-    # parties: if local has parties and lexis has parties, compare; if lexis missing parties, NO (strict)
+    if local_docket_base and lexis_docket_base:
+        ld = local_docket_base.replace("\u2013","-").replace("\u2014","-").replace("\u2212","-").lower().strip()
+        lx = lexis_docket_base.replace("\u2013","-").replace("\u2014","-").replace("\u2212","-").lower().strip()
+        res["docket"] = ld == lx
+    else:
+        res["docket"] = False
+    # parties: normalize whitespace/punctuation; compare normalized
     if local_parties and lexis.get("parties"):
-        res["parties"] = _norm(local_parties) in _norm(lexis["parties"]) or _norm(lexis["parties"]) in _norm(local_parties)
+        lp = re.sub(r"[^\w]", " ", _norm(local_parties))
+        lp = re.sub(r"\s+", " ", lp).strip()
+        lx = re.sub(r"[^\w]", " ", _norm(lexis["parties"]))
+        lx = re.sub(r"\s+", " ", lx).strip()
+        res["parties"] = bool(lp and lx and (lp in lx or lx in lp))
     else:
         res["parties"] = False
     # title: flexible — brief type + role; accept if local title tokens subset
@@ -296,6 +426,248 @@ def _core_match(local: dict[str, Any], lexis: dict[str, str | None]) -> bool:
     match that upgrades a partial 5-field result to DUP_LA)."""
     ff = _five_field_match(local, lexis)
     return bool(ff["docket"] and ff["title"] and ff["date"])
+
+
+# ---------------------------------------------------------------------------
+# Local-audit fallback — read-only text extraction on source PDFs, only to fill
+# fields that the audit is missing. Never overwrites already-populated fields.
+# ---------------------------------------------------------------------------
+
+_CAPTION_KEYS = ("court", "docket", "parties", "title", "date")
+
+
+def _pymupdf_caption(pdf_path: str | Path) -> dict[str, str | None]:
+    """Extract caption/header text from pages 0–1 using pymupdf (in-memory,
+    closed cleanly)."""
+    if not _HAVE_PYMUPDF or _pymupdf is None:
+        return {}
+    doc = None
+    try:
+        doc = _pymupdf.open(str(pdf_path))
+        text = ""
+        for i in range(min(2, len(doc))):
+            text += doc[i].get_text() + "\n"
+        return _parse_caption_block(text)
+    finally:
+        if doc is not None:
+            doc.close()
+
+
+def _pdfplumber_caption(pdf_path: str | Path) -> dict[str, str | None]:
+    """Read-only pdfplumber fallback on pages 0–1, top-region crop, layout=True."""
+    if not _HAVE_PDFPLUMBER or _pdfplumber is None:
+        return {}
+    pdf = None
+    try:
+        pdf = _pdfplumber.open(str(pdf_path))
+        text = ""
+        for page in pdf.pages[:2]:
+            crop = page.crop((0, 0, page.width, min(page.height, 400)))
+            text += crop.extract_text(layout=True) or ""
+            text += "\n"
+        return _parse_caption_block(text)
+    finally:
+        if pdf is not None:
+            pdf.close()
+
+
+def _parse_caption_block(text: str) -> dict[str, str | None]:
+    """Pull court/docket/parties/title/date out of a caption text block."""
+    found: dict[str, str | None] = {k: None for k in _CAPTION_KEYS}
+    if not text:
+        return found
+    t = text.replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+    m = re.search(
+        r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+\d{4}",
+        t,
+    )
+    if m:
+        found["date"] = _norm_date(m.group(0)) or m.group(0)
+    m = re.search(
+        r"\b([0-9]{4}-CA-[0-9]{3,6}(?:-(?:MR|ME|DG|CR|SC|AU|SP))?)\b", t, re.I
+    )
+    if m:
+        found["docket"] = m.group(1).strip()
+    m = re.search(r"([A-Z][A-Z .,'&\-]+?)\s+v\.?\s+([A-Z][A-Z .,'&\-]+?)", t, re.S)
+    if m:
+        found["parties"] = re.sub(r"\s+", " ", m.group(0)).strip()
+    m = re.search(r"Title\s*\n\s*(.+?)(?:\n|$)", t)
+    if m:
+        found["title"] = m.group(1).strip()
+    court_m = re.search(r"COURT\s+OF\s+APPEALS", t, re.I)
+    if court_m:
+        found["court"] = "COURT OF APPEALS"
+    return found
+
+
+def _rapidocr_caption(pdf_path: str | Path) -> dict[str, str | None]:
+    """Last resort: cached RapidOCR on rendered page-1/2 images in memory."""
+    ocr = _rapidocr_singleton()
+    if ocr is None:
+        return {}
+    if not _HAVE_PYMUPDF or _pymupdf is None:
+        return {}
+    doc = None
+    try:
+        doc = _pymupdf.open(str(pdf_path))
+        text = ""
+        for i in range(min(2, len(doc))):
+            pix = doc[i].get_pixmap(dpi=150)
+            img = pix.tobytes("png")
+            result, _ = ocr(img)
+            for line in result or []:
+                piece = line[1] if line and len(line) > 1 else str(line)
+                if isinstance(piece, str):
+                    text += piece + "\n"
+        return _parse_caption_block(text)
+    finally:
+        if doc is not None:
+            doc.close()
+
+
+def _audit_fill_from_local(
+    audit: dict[str, Any], log: LogFn | None = None, src_path: str | Path | None = None
+) -> dict[str, Any]:
+    """Fill missing audit fields from the local source PDF via pymupdf ->
+    pdfplumber -> RapidOCR, in that order. Never overwrites populated fields."""
+    lg = log or (lambda m, lvl="INFO": None)
+    src = src_path or audit.get("src") or audit.get("path")
+    if not src:
+        return audit
+    if not Path(src).exists():
+        return audit
+    fields = audit.get("fields") or {}
+    merged = dict(fields)
+
+    # Stage 1: pymupdf
+    if any(not merged.get(k) for k in _CAPTION_KEYS):
+        got = _pymupdf_caption(src)
+        for k, v in got.items():
+            if v and not merged.get(k):
+                merged[k] = v
+                lg(f"[lexis-audit-fill] pymupdf filled {k}={v!r}", "INFO")
+
+    # Stage 2: pdfplumber caption/header
+    if any(not merged.get(k) for k in _CAPTION_KEYS):
+        got = _pdfplumber_caption(src)
+        for k, v in got.items():
+            if v and not merged.get(k):
+                merged[k] = v
+                lg(f"[lexis-audit-fill] pdfplumber filled {k}={v!r}", "INFO")
+
+    # Stage 3: RapidOCR (only when low_text/scanned and still missing docket/date)
+    if (audit.get("scanned_illegible") or audit.get("low_text")) and any(
+        not merged.get(k) for k in ("docket", "date")
+    ):
+        got = _rapidocr_caption(src)
+        for k, v in got.items():
+            if v and not merged.get(k):
+                merged[k] = v
+                lg(f"[lexis-audit-fill] rapidocr filled {k}={v!r}", "INFO")
+
+    if merged != fields:
+        audit["fields"] = merged
+    return audit
+
+
+def compute_exact_match_verdict(
+    audit: dict[str, Any],
+    lexis_fields: dict[str, str | None],
+    row_title: str | None,
+) -> dict[str, Any]:
+    """Exact-Match Verification Flow applied to one opened Lexis row.
+
+    Returns a dict with ``verdict`` in {DUP_LA, NO_MATCH, NEEDS_REVIEW} plus
+    per-field scores and a human-readable ``reason`` listing exactly which
+    fields matched/mismatched/missing. Called inside both check_duplicate() and
+    run_lexis_dup_stage() right after _parse_doc_view(body).
+    """
+    fields = audit.get("fields") or {}
+    local_court = audit.get("court") or fields.get("court")
+    local_docket = audit.get("docket") or fields.get("docket")
+    local_parties = audit.get("parties") or fields.get("parties")
+    local_title = audit.get("title") or fields.get("title")
+    local_date = audit.get("date") or fields.get("date")
+
+    cite = lexis_fields.get("cite")
+    lexis_docket = lexis_fields.get("docket")
+    lexis_court = lexis_fields.get("court")
+    lexis_parties = lexis_fields.get("parties")
+    lexis_title = lexis_fields.get("title") or row_title
+    lexis_date = lexis_fields.get("date")
+
+    # --- normalize -----------------------------------------------------------
+    def norm(s):
+        return _norm(s) if s else ""
+
+    ld_norm = norm(local_docket)
+    lx_docket_norm = norm(lexis_docket)
+    docket_match = bool(ld_norm and lx_docket_norm and ld_norm == lx_docket_norm)
+
+    court_score = _fuzzy_score(local_court, lexis_court) if (local_court and lexis_court) else 0.0
+
+    parties_score = _fuzzy_score(local_parties, lexis_parties) if (local_parties and lexis_parties) else 0.0
+    parties_match = parties_score >= 80
+
+    title_score = _fuzzy_score(local_title, lexis_title) if (local_title and lexis_title) else 0.0
+    title_match = title_score >= 85
+
+    ld = _norm_date(local_date)
+    lx = _norm_date(lexis_date)
+    date_match = bool(ld and lx and ld == lx)
+
+    brief_match = _brief_type_compatible(local_title, lexis_title)
+
+    missing_party_ok = bool(not local_parties or not lexis_parties)
+
+    # --- rule evaluation -----------------------------------------------------
+    verdict = "NEEDS_REVIEW"
+    reasons: list[str] = []
+
+    if cite:
+        if not brief_match:
+            verdict = "NO_MATCH"
+            reasons.append("brief-type mismatch")
+        elif date_match is False and ld and lx:
+            verdict = "NO_MATCH"
+            reasons.append(f"date mismatch ({local_date} vs {lexis_date})")
+        elif not docket_match:
+            verdict = "NO_MATCH"
+            reasons.append("docket mismatch")
+        else:
+            # docket exact, brief type compatible
+            date_ok = date_match or (
+                not lx and title_score >= 85 and (parties_match or missing_party_ok)
+            )
+            if date_ok:
+                verdict = "DUP_LA"
+                reasons.append("exact match: docket + brief type + filing date/title")
+            else:
+                unclear = []
+                if not date_match:
+                    unclear.append("filing date")
+                if not title_match:
+                    unclear.append("title")
+                if not parties_match and not missing_party_ok:
+                    unclear.append("parties")
+                verdict = "NEEDS_REVIEW"
+                reasons.append("conflicting/ambiguous: " + ", ".join(unclear) or "ambiguous signals")
+    else:
+        reasons.append("no Lexis citation found on opened document")
+
+    return {
+        "verdict": verdict,
+        "reason": "; ".join(reasons) if reasons else "no clear signal",
+        "cite": cite,
+        "docket_match": docket_match,
+        "brief_match": brief_match,
+        "date_match": date_match,
+        "title_score": round(title_score, 1),
+        "party_score": round(parties_score, 1),
+        "court_score": round(court_score, 1),
+        "missing_party_ok": missing_party_ok,
+        "lexis_fields": lexis_fields,
+    }
 
 
 def _wait_doc_ready(page, *, timeout_s: float = 20.0, poll_s: float = 0.1) -> bool:
@@ -360,7 +732,14 @@ def check_duplicate(session, audit, *, log: LogFn | None = None) -> dict[str, An
     if count == 0:
         return {"outcome": "INCLUDED", "citation": None, "reason": "No duplicate found on Lexis (0 results)", "five_field": {}, "osi_method": "N/A"}
 
-        # iterate result rows: CLICK-BASED flow (a#title_sr{N} uses href="#" Angular
+    # Local-audit fallback: fill missing caption fields from the source PDF
+    # (pymupdf -> pdfplumber -> RapidOCR) before scoring against Lexis rows.
+    try:
+        _audit_fill_from_local(audit, log=lg, src_path=audit.get("src") or audit.get("path"))
+    except Exception as e:
+        lg(f"[LEXIS] local audit fill failed: {e}", "WARNING")
+
+    # iterate result rows: CLICK-BASED flow (a#title_sr{N} uses href="#" Angular
     # click handlers, so goto/API-fetch is never used on these links).
     best = None
     local_title = audit.get("title") or (audit.get("fields") or {}).get("title")
@@ -376,6 +755,12 @@ def check_duplicate(session, audit, *, log: LogFn | None = None) -> dict[str, An
         if not _brief_type_compatible(local_title, title_text):
             lg(f"[LEXIS] sr{ri} skipped: brief-type mismatch "
                f"(local={_brief_type_bucket(local_title)}, lexis={_brief_type_bucket(title_text)})",
+               "INFO")
+            continue
+        # Skip rows whose visible docket number clearly doesn't match.
+        if not _docket_open_gate_ok(docket_full, title_text):
+            lg(f"[LEXIS] sr{ri} skipped: docket mismatch in result row "
+               f"(local={_strip_mr(docket_full)}, row={title_text!r})",
                "INFO")
             continue
         # Click the row directly; a#title_sr{N} links are Angular click handlers.
@@ -417,6 +802,25 @@ def check_duplicate(session, audit, *, log: LogFn | None = None) -> dict[str, An
                 pass
             continue
 
+        # ---- Exact-Match Verification Flow (right after _parse_doc_view) ----
+        verdict_info = compute_exact_match_verdict(audit, lexis_fields, actual_title)
+        lg(
+            f"[LEXIS 1/1] MatchScore sr{ri}: docket={'Y' if verdict_info['docket_match'] else 'N'} "
+            f"brief={'Y' if verdict_info['brief_match'] else 'N'} "
+            f"date={'Y' if verdict_info['date_match'] else 'N'} "
+            f"title={verdict_info['title_score']}% party={verdict_info['party_score']}% "
+            f"(missing_party_ok={verdict_info['missing_party_ok']})",
+            "INFO",
+        )
+        ff = verdict_info.get("five_field") or ff
+        lexis_fields = verdict_info.get("lexis_fields") or lexis_fields
+
+        # Early exit on a verified exact match.
+        if verdict_info["verdict"] == "DUP_LA" and verdict_info.get("cite"):
+            return {"outcome": "DUP_LA", "citation": verdict_info["cite"],
+                    "reason": f"Duplicate found on Lexis: {verdict_info['cite']} — {verdict_info['reason']}",
+                    "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
+
         # Score: exact title/date/docket + 5-field + all-yes bonus.
         score = 0
         if actual_title and local_title and _norm(actual_title) == _norm(local_title):
@@ -447,6 +851,8 @@ def check_duplicate(session, audit, *, log: LogFn | None = None) -> dict[str, An
             "all_yes": all_yes,
             "body_head": (body or "")[:1500],
             "score": score,
+            "verdict": verdict_info["verdict"],
+            "verdict_reason": verdict_info.get("reason", ""),
         }
         # Never overwrite a stronger match with a weaker one.
         if best is None or score > best.get("score", 0):
@@ -470,6 +876,7 @@ def check_duplicate(session, audit, *, log: LogFn | None = None) -> dict[str, An
     lexis_fields = best["fields"]
     ff = best["five_field"]
     cite = lexis_fields.get("cite")
+    best_verdict = best.get("verdict")
 
     if best["consolidated"] and not best["all_yes"] and not _core_match(audit, lexis_fields):
         # consolidated duplicate (only when NOT an exact docket+title+date match)
@@ -485,8 +892,84 @@ def check_duplicate(session, audit, *, log: LogFn | None = None) -> dict[str, An
     if best["all_yes"] and cite:
         return {"outcome": "DUP_LA", "citation": cite, "reason": f"Duplicate found on Lexis: {cite}", "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
 
-    # No verified 5-field match → INCLUDED (original brief, no duplicate on Lexis)
+    # Let the Exact-Match Verification Flow decide between NO_MATCH / NEEDS_REVIEW / INCLUDED.
+    if best_verdict == "NO_MATCH":
+        return {"outcome": "NO_MATCH", "citation": cite, "reason": best.get("verdict_reason", "No duplicate: title/date mismatch"),
+                "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
+    if best_verdict == "NEEDS_REVIEW":
+        return {"outcome": "NEEDS_REVIEW", "citation": cite, "reason": best.get("verdict_reason", "Partial/missing 5-field match — manual review"),
+                "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
+
+    # No verified 5-field match → check if clearly mismatched -> NO_MATCH, else INCLUDED
+    local_title = audit.get("title") or (audit.get("fields") or {}).get("title")
+    lexis_title = lexis_fields.get("title")
+    local_date = audit.get("date")
+    lexis_date = lexis_fields.get("date")
+    title_mismatch = bool(local_title and lexis_title and _brief_type_bucket(local_title) != _brief_type_bucket(lexis_title))
+    date_mismatch = bool(local_date and lexis_date and _norm_date(local_date) and _norm_date(lexis_date) and _norm_date(local_date) != _norm_date(lexis_date))
+    if title_mismatch or date_mismatch:
+        return {"outcome": "NO_MATCH", "citation": cite, "reason": "No duplicate: title/date mismatch", "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
     return {"outcome": "INCLUDED", "citation": cite, "reason": "Partial/missing 5-field match — original brief, no duplicate", "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
+
+
+def _route_lexis_outcome(audit, outcome, pending, processed_root, mode, i, total, log):
+    """Reuse the same immediate per-file routing logic as the main loop body."""
+    if pending is None or processed_root is None:
+        return
+    from pathlib import Path as _Path
+    from bpm_court_autoscan.include_exclude_process.batch_scanner import _next_available as _na
+    import shutil as _shutil
+
+    src_path = None
+    routed_rec = None
+    for rec in pending:
+        if rec.get("audit") is audit:
+            routed_rec = rec
+            src_path = rec.get("src")
+            break
+    if src_path is None:
+        return
+    src = _Path(src_path)
+
+    def _sanitize(s):
+        for ch in '\\/:*?"<>|':
+            s = s.replace(ch, "_")
+        return s.strip()
+
+    outcome_key = outcome.get("outcome")
+    cite = outcome.get("citation")
+    final_category = None
+    final_name = None
+    if cite and outcome_key == "DUP_LA":
+        final_category = "EXCLUDED"
+        final_name = f"{src.stem}-DupLA-{_sanitize(str(cite))}.pdf"
+    elif outcome_key == "EXCLUDE_CONSOLIDATED":
+        final_category = "EXCLUDED"
+        final_name = f"{src.stem}_Exclude Duplicate consolidated brief.pdf"
+    elif outcome_key in ("NEEDS_REVIEW", "NEEDS_REVIEW_OCR"):
+        final_category = "NEEDS REVIEW"
+        clean_reason = _sanitize(str(outcome.get("reason") or "Unclassified - check Developer Log"))
+        final_name = f"{src.stem} - {clean_reason}.pdf"
+
+    if final_category and final_name:
+        dst_dir = _Path(processed_root) / final_category
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        dst_path = _na(dst_dir / final_name)
+        try:
+            if mode == "safe_copy":
+                _shutil.copy2(str(src), str(dst_path))
+            else:
+                _shutil.move(str(src), str(dst_path))
+        except Exception as exc:
+            log(f"routing move failed for {src.name}: {exc}", "WARNING")
+            dst_path = None
+        if routed_rec is not None:
+            routed_rec["routed"] = True
+            routed_rec["final_category"] = final_category
+            routed_rec["final_name"] = final_name
+            routed_rec["reason"] = outcome.get("reason", "")
+            routed_rec["dst"] = str(dst_path) if dst_path else ""
+        log(f"[LEXIS {i+1}/{total}] MATCH -> {final_category}/{final_name}", "SUCCESS")
 
 
 def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, is_stopped=None, delay_s=SEARCH_DELAY_S,
@@ -548,6 +1031,13 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
                 time.sleep(delay_s)
             continue
 
+        # Local-audit fallback: fill missing caption fields from the source PDF
+        # (pymupdf -> pdfplumber -> RapidOCR) before scoring against Lexis rows.
+        try:
+            _audit_fill_from_local(audit, log=log, src_path=audit.get("src") or audit.get("path"))
+        except Exception as e:
+            log(f"[LEXIS {i+1}/{total}] local audit fill failed: {e}", "WARNING")
+
         # Emit: [LEXIS i/N] Searching docket: <docket_no_mr> -> <count> result(s)
         count = lexis_search(page, docket_no_mr)
         log(f"[LEXIS {i+1}/{total}] Searching docket: {docket_no_mr} -> {count} result(s)", "INFO")
@@ -602,12 +1092,14 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
         else:
             rows = cached
 
-        # Pre-filter by Brief-Type bucket and rank by exact title hint so the
-        # strongest compatible candidate is fetched first (per-PDF).
+        # Pre-filter by Brief-Type bucket + Docket open gate, and rank by exact
+        # title hint so the strongest compatible candidate is fetched first.
         ranked = []
         for r in rows:
             rt = r.get("title") or ""
             if not _brief_type_compatible(local_title, rt):
+                continue
+            if not _docket_open_gate_ok(docket_full, rt):
                 continue
             hint = 0
             if local_title and rt and _norm(local_title) == _norm(rt):
@@ -616,20 +1108,34 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
                 hint = 40
             ranked.append((hint, r))
         ranked.sort(key=lambda x: -x[0])
+        # Fallback: if brief-type/docket pre-filter removed every row (e.g.
+        # Lexis result titles differ from PDF titles), still attempt to open
+        # sr0 so the document view can be inspected before giving up.
+        if not ranked and rows:
+            ranked = [(0, r) for r in rows]
 
         # ---- Iterate compatible candidates in rank order, CLICK-based ----------
         best = None
         cite = None
         ff = {}
         lexis_fields = {}
+        skipped_mismatch_count = 0
 
         for _, r in ranked:
             ri = r.get("idx", 0)
             title_text = r.get("title") or ""
             # Skip brief-type-incompatible buckets BEFORE clicking.
             if not _brief_type_compatible(local_title, title_text):
+                skipped_mismatch_count += 1
                 log(f"[LEXIS {i+1}/{total}] sr{ri} skipped: brief-type mismatch "
                     f"(local={_brief_type_bucket(local_title)}, lexis={_brief_type_bucket(title_text)})",
+                    "INFO")
+                continue
+            # Skip rows whose visible docket number clearly doesn't match.
+            if not _docket_open_gate_ok(docket_full, title_text):
+                skipped_mismatch_count += 1
+                log(f"[LEXIS {i+1}/{total}] sr{ri} skipped: docket mismatch "
+                    f"(local={_strip_mr(docket_full)}, row={title_text!r})",
                     "INFO")
                 continue
             # Click the row directly; a#title_sr{N} links are Angular click handlers.
@@ -668,10 +1174,16 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
                 ("Y" if ff.get("date") else "N") + "Dt",
             ]) if ff else "-----"
             log(f"[LEXIS {i+1}/{total}] Opened sr{ri}: {cite} | 5-field: {five_field_str}", "INFO")
+            log(f"[LEXIS {i+1}/{total}]   pdf_court={audit.get('court')!r} vs lexis_court={lexis_fields.get('court')!r}", "INFO")
+            log(f"[LEXIS {i+1}/{total}]   pdf_docket={audit.get('docket')!r} vs lexis_docket={lexis_fields.get('docket')!r}", "INFO")
+            log(f"[LEXIS {i+1}/{total}]   pdf_party={ (audit.get('fields') or {}).get('parties') or audit.get('parties')!r} vs lexis_party={lexis_fields.get('parties')!r}", "INFO")
+            log(f"[LEXIS {i+1}/{total}]   pdf_title={ (audit.get('fields') or {}).get('title') or audit.get('title')!r} vs lexis_title={lexis_fields.get('title')!r}", "INFO")
+            log(f"[LEXIS {i+1}/{total}]   pdf_date={audit.get('date')!r} vs lexis_date={lexis_fields.get('date')!r}", "INFO")
 
             # Re-verify Brief-Type on the ACTUAL opened document title.
             actual_title = lexis_fields.get("title") or title_text
             if not _brief_type_compatible(local_title, actual_title):
+                skipped_mismatch_count += 1
                 log(f"[LEXIS {i+1}/{total}] sr{ri} skipped: brief-type mismatch on opened doc "
                     f"(local={_brief_type_bucket(local_title)}, lexis={_brief_type_bucket(actual_title)})",
                     "INFO")
@@ -680,6 +1192,40 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
                     page.wait_for_timeout(1000)
                 except Exception:
                     pass
+                continue
+
+            # ---- Exact-Match Verification Flow (right after _parse_doc_view) ----
+            verdict_info = compute_exact_match_verdict(audit, lexis_fields, actual_title)
+            log(
+                f"[LEXIS {i+1}/{total}] MatchScore sr{ri}: docket={'Y' if verdict_info['docket_match'] else 'N'} "
+                f"brief={'Y' if verdict_info['brief_match'] else 'N'} "
+                f"date={'Y' if verdict_info['date_match'] else 'N'} "
+                f"title={verdict_info['title_score']}% party={verdict_info['party_score']}% "
+                f"(missing_party_ok={verdict_info['missing_party_ok']})",
+                "INFO",
+            )
+            ff = verdict_info.get("five_field") or ff
+            lexis_fields = verdict_info.get("lexis_fields") or lexis_fields
+
+            # Early exit on a verified exact match.
+            if verdict_info["verdict"] == "DUP_LA" and verdict_info.get("cite"):
+                outcome = {"outcome": "DUP_LA", "citation": verdict_info["cite"],
+                           "reason": f"Duplicate found on Lexis: {verdict_info['cite']} — {verdict_info['reason']}",
+                           "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
+                log(f"[LEXIS {i+1}/{total}] Result -> DUP_LA", "SUCCESS")
+                outcomes.append(outcome)
+                try:
+                    audit["lexis_outcome"] = outcome.get("outcome")
+                    audit["lexis_citation"] = outcome.get("citation")
+                    audit["lexis_reason"] = outcome.get("reason")
+                    audit["lexis_five_field"] = outcome.get("five_field")
+                    audit["lexis_osi_method"] = outcome.get("osi_method")
+                except Exception:
+                    pass
+                # route immediately
+                _route_lexis_outcome(audit, outcome, pending, processed_root, mode, i, total, log)
+                if i < total - 1 and delay_s > 0:
+                    time.sleep(delay_s)
                 continue
 
             # Score: exact title/date/docket + 5-field + all-yes bonus.
@@ -712,6 +1258,8 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
                 "all_yes": all_yes,
                 "body_head": (body or "")[:1500],
                 "score": score,
+                "verdict": verdict_info["verdict"],
+                "verdict_reason": verdict_info.get("reason", ""),
             }
             # Never overwrite a stronger match with a weaker one.
             if best is None or score > best.get("score", 0):
@@ -727,19 +1275,45 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
                 pass
 
         if best is None:
-            outcome = {"outcome": "NEEDS_REVIEW", "citation": None, "reason": "No openable result rows", "five_field": {}, "osi_method": "N/A"}
+            if skipped_mismatch_count > 0:
+                outcome = {
+                    "outcome": "NO_MATCH",
+                    "citation": None,
+                    "reason": "No duplicate: brief-type or docket mismatch on all Lexis results",
+                    "five_field": {},
+                    "osi_method": "N/A",
+                }
+            else:
+                outcome = {"outcome": "NEEDS_REVIEW", "citation": None, "reason": "No openable result rows", "five_field": {}, "osi_method": "N/A"}
         else:
             lexis_fields = best["fields"]
             ff = best["five_field"]
             cite = lexis_fields.get("cite")
+            best_verdict = best.get("verdict")
             if best["consolidated"] and not best["all_yes"] and not _core_match(audit, lexis_fields):
                 outcome = {"outcome": "EXCLUDE_CONSOLIDATED", "citation": cite, "reason": "Consolidated appeal duplicate", "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
             elif _core_match(audit, lexis_fields) and cite:
                 outcome = {"outcome": "DUP_LA", "citation": cite, "reason": f"Duplicate found on Lexis: {cite}", "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
             elif best["all_yes"] and cite:
                 outcome = {"outcome": "DUP_LA", "citation": cite, "reason": f"Duplicate found on Lexis: {cite}", "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
+            elif best_verdict == "NO_MATCH":
+                outcome = {"outcome": "NO_MATCH", "citation": cite, "reason": best.get("verdict_reason", "No duplicate: title/date mismatch"),
+                           "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
+            elif best_verdict == "NEEDS_REVIEW":
+                outcome = {"outcome": "NEEDS_REVIEW", "citation": cite, "reason": best.get("verdict_reason", "Partial/missing 5-field match — manual review"),
+                           "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
             else:
-                outcome = {"outcome": "NEEDS_REVIEW", "citation": cite, "reason": "Partial/missing 5-field match — manual review", "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
+                # Determine if clearly mismatched (title or date differs) -> NO_MATCH
+                local_title = audit.get("title") or (audit.get("fields") or {}).get("title")
+                lexis_title = lexis_fields.get("title")
+                local_date = audit.get("date")
+                lexis_date = lexis_fields.get("date")
+                title_mismatch = bool(local_title and lexis_title and _norm(local_title) != _norm(lexis_title) and _brief_type_bucket(local_title) != _brief_type_bucket(lexis_title))
+                date_mismatch = bool(local_date and lexis_date and _norm_date(local_date) and _norm_date(lexis_date) and _norm_date(local_date) != _norm_date(lexis_date))
+                if title_mismatch or date_mismatch:
+                    outcome = {"outcome": "NO_MATCH", "citation": cite, "reason": "No duplicate: title/date mismatch", "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
+                else:
+                    outcome = {"outcome": "NEEDS_REVIEW", "citation": cite, "reason": "Partial/missing 5-field match — manual review", "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
 
         # Emit: [LEXIS i/N] Result -> <DUP_LA | EXCLUDE_CONSOLIDATED | NEEDS_REVIEW | INCLUDED | NEEDS_REVIEW_OCR>
         outcome_key = outcome.get("outcome")
@@ -760,8 +1334,9 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
         except Exception:
             pass
 
-        # Immediate per-file routing into EXCLUDED/ / INCLUDED/ / NEEDS REVIEW/.
-        # Mark the matching pending record as routed so Pass 3 does not re-copy.
+        # Immediate per-file routing into EXCLUDED/ / NEEDS REVIEW/.
+        # Leave INCLUDED / NO_MATCH unrouted so Pass 3 (pipeline.py) runs
+        # Gates 2–4 (appendix cleaning, body violations, metadata/sticky notes).
         outcome_key = outcome.get("outcome")
         cite = outcome.get("citation")
         src_path = None
@@ -780,18 +1355,16 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
                 return s.strip()
             final_category = None
             final_name = None
-            if cite and outcome_key in ("DUP_LA", "NEEDS_REVIEW"):
+            if cite and outcome_key == "DUP_LA":
                 final_category = "EXCLUDED"
                 final_name = f"{src.stem}-DupLA-{_sanitize(str(cite))}.pdf"
             elif outcome_key == "EXCLUDE_CONSOLIDATED":
                 final_category = "EXCLUDED"
                 final_name = f"{src.stem}_Exclude Duplicate consolidated brief.pdf"
-            elif outcome_key == "INCLUDED":
-                final_category = "INCLUDED"
-                final_name = src.name
             elif outcome_key in ("NEEDS_REVIEW", "NEEDS_REVIEW_OCR"):
                 final_category = "NEEDS REVIEW"
-                final_name = src.name
+                clean_reason = _sanitize(str(outcome.get("reason") or "Unclassified - check Developer Log"))
+                final_name = f"{src.stem} - {clean_reason}.pdf"
 
             if final_category and final_name:
                 dst_dir = _Path(processed_root) / final_category
@@ -809,6 +1382,7 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
                     routed_rec["routed"] = True
                     routed_rec["final_category"] = final_category
                     routed_rec["final_name"] = final_name
+                    routed_rec["reason"] = outcome.get("reason", "")
                     routed_rec["dst"] = str(dst_path) if dst_path else ""
                 log(f"[LEXIS {i+1}/{total}] MATCH -> {final_category}/{final_name}", "SUCCESS")
         if i < total - 1 and delay_s > 0:
