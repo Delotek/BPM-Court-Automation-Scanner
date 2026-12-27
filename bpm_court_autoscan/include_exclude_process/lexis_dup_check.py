@@ -221,8 +221,12 @@ def _parse_doc_view(body: str) -> dict[str, str | None]:
         fields["parties"] = None
     m = re.search(r"Title\s*\n\s*(.+?)(?:\n|$)", body)
     fields["title"] = m.group(1).strip() if m else None
-    m = re.search(r"(January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},\s+\d{4}", body)
-    fields["date"] = m.group(0) if m else None
+    # Capture ALL filing dates on the document (FILED stamp, e-filing stamp,
+    # certificate-of-service date, signature date) rather than just the first.
+    # Kept as `date` (first) for backward-compat + `dates` (all, normalized).
+    all_dates = _all_dates(body)
+    fields["date"] = all_dates[0] if all_dates else None
+    fields["dates"] = all_dates
     m = re.search(r"\d{4} KY APP\. CT\. BRIEFS LEXIS \d+", body)
     fields["cite"] = m.group(0) if m else None
     return fields
@@ -365,6 +369,63 @@ def _norm_date(d: str | None) -> str | None:
     return None
 
 
+_DATE_TOKENS = [
+    r"(?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4}",
+    r"(?:Jan|Feb|Mar|Apr|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)\.?\s+\d{1,2},?\s+\d{4}",
+    r"\b\d{1,2}/\d{1,2}/\d{2,4}\b",
+    r"\b\d{4}-\d{1,2}-\d{1,2}\b",
+]
+
+
+def _all_dates(text: str | None) -> list[str]:
+    """Return all DISTINCT normalized dates (YYYY-MM-DD) found in *text*, in
+    first-appearance order. Extracts every date token rather than only the
+    first, so a PDF that contains both an e-filing/cert-of-service date
+    (e.g. 2024-08-26) and a FILED-stamp date (e.g. 2025-08-18) yields both.
+    Used so a single date on one side does not produce a false NO_MATCH when
+    the other side has a different-but-valid filing date."""
+    if not text:
+        return []
+    t = str(text).replace("\u2013", "-").replace("\u2014", "-").replace("\u2212", "-")
+    out: list[str] = []
+    seen: set[str] = set()
+    for pat in _DATE_TOKENS:
+        for m in re.finditer(pat, t, re.I):
+            d = _norm_date(m.group(0))
+            if d and d not in seen:
+                seen.add(d)
+                out.append(d)
+    return out
+
+
+def _date_sets(audit: dict[str, Any], lexis_fields: dict[str, str | None]) -> tuple[set[str], set[str]]:
+    """Return (local_date_set, lexis_date_set) of normalized YYYY-MM-DD dates,
+    built from ``dates`` lists with a single ``date`` fallback."""
+    local_date = audit.get("date")
+    lexis_date = lexis_fields.get("date")
+    ld_set = {d for d in (_norm_date(x) for x in (audit.get("dates") or [])) if d}
+    lx_set = {d for d in (_norm_date(x) for x in (lexis_fields.get("dates") or [])) if d}
+    if local_date:
+        d0 = _norm_date(local_date)
+        if d0:
+            ld_set.add(d0)
+    if lexis_date:
+        d0 = _norm_date(lexis_date)
+        if d0:
+            lx_set.add(d0)
+    return ld_set, lx_set
+
+
+def _date_sets_mismatch(local_dates: set[str], lexis_dates: set[str]) -> bool:
+    """True only when BOTH sides carry a single date and they differ. Multiple
+    dates on either side (or missing dates) are never a hard mismatch."""
+    return bool(
+        local_dates and lexis_dates
+        and not (local_dates & lexis_dates)
+        and len(local_dates) == 1 and len(lexis_dates) == 1
+    )
+
+
 def _norm_court(c: str | None) -> str:
     """Normalize a court name for comparison: strip common words/case/order."""
     if not c:
@@ -415,9 +476,19 @@ def _five_field_match(local: dict[str, Any], lexis: dict[str, str | None]) -> di
         res["title"] = (lt in lx) or (lx in lt) or any(tok in lx for tok in lt.split() if len(tok) > 3)
     else:
         res["title"] = False
-    # date: compare normalized YYYY-MM-DD
-    ld, lx = _norm_date(local_date), _norm_date(lexis.get("date"))
-    res["date"] = bool(ld and lx and ld == lx)
+    # date: multi-date aware — a match when ANY local filing date equals ANY
+    # Lexis date (handles e-filing vs FILED-stamp on either side).
+    ld_set = {d for d in (_norm_date(x) for x in (local.get("dates") or [])) if d}
+    lx_set = {d for d in (_norm_date(x) for x in (lexis.get("dates") or [])) if d}
+    if local_date:
+        d0 = _norm_date(local_date)
+        if d0:
+            ld_set.add(d0)
+    if lexis.get("date"):
+        d0 = _norm_date(lexis.get("date"))
+        if d0:
+            lx_set.add(d0)
+    res["date"] = bool(ld_set and lx_set and (ld_set & lx_set))
     return res
 
 
@@ -434,6 +505,33 @@ def _core_match(local: dict[str, Any], lexis: dict[str, str | None]) -> bool:
 # ---------------------------------------------------------------------------
 
 _CAPTION_KEYS = ("court", "docket", "parties", "title", "date")
+
+
+def _pymupdf_page1_text(pdf_path: str | Path) -> str:
+    """Return the concatenated text of pages 0–1 of a PDF (in-memory, read-only,
+    closed cleanly). Used by the multi-date extractor to gather every filing
+    date the document carries."""
+    if not _HAVE_PYMUPDF or _pymupdf is None:
+        return ""
+    doc = None
+    try:
+        doc = _pymupdf.open(str(pdf_path))
+        text = ""
+        for i in range(min(2, len(doc))):
+            text += doc[i].get_text() + "\n"
+        return text
+    finally:
+        if doc is not None:
+            doc.close()
+
+
+def _local_pdf_dates(pdf_path: str | Path) -> list[str]:
+    """All distinct filing dates carried by the local PDF (pages 0–1), e.g.
+    [2024-08-26, 2025-08-18] for an e-filing/cert-of-service date plus a
+    FILED-stamp date. Returns [] when pymupdf is unavailable."""
+    if not _HAVE_PYMUPDF or _pymupdf is None:
+        return []
+    return _all_dates(_pymupdf_page1_text(pdf_path))
 
 
 def _pymupdf_caption(pdf_path: str | Path) -> dict[str, str | None]:
@@ -567,6 +665,22 @@ def _audit_fill_from_local(
 
     if merged != fields:
         audit["fields"] = merged
+
+    # Multi-date enrichment: gather EVERY filing date carried by the local PDF
+    # (e-filing / cert-of-service / FILED stamp) so the verdict can cross-match
+    # a Lexis record that lists a different date. Additive — never overwrites
+    # the primary `date`.
+    if _HAVE_PYMUPDF and _pymupdf is not None:
+        local_dates = _local_pdf_dates(src)
+        if local_dates:
+            known = set(audit.get("dates") or [])
+            for d in local_dates:
+                if d not in known:
+                    known.add(d)
+            if known != set(audit.get("dates") or []):
+                audit["dates"] = sorted(known)
+                lg(f"[lexis-audit-fill] local dates={audit['dates']}", "INFO")
+
     return audit
 
 
@@ -588,6 +702,18 @@ def compute_exact_match_verdict(
     local_parties = audit.get("parties") or fields.get("parties")
     local_title = audit.get("title") or fields.get("title")
     local_date = audit.get("date") or fields.get("date")
+    # All dates on each side (fields["dates"] lists; fall back to the single
+    # `date` field so older audits still work).
+    local_dates = list(audit.get("dates") or fields.get("dates") or [])
+    if local_date:
+        d0 = _norm_date(local_date)
+        if d0 and d0 not in local_dates:
+            local_dates.insert(0, d0)
+    lexis_dates = list(lexis_fields.get("dates") or [])
+    if lexis_fields.get("date"):
+        d0 = _norm_date(lexis_fields.get("date"))
+        if d0 and d0 not in lexis_dates:
+            lexis_dates.insert(0, d0)
 
     cite = lexis_fields.get("cite")
     lexis_docket = lexis_fields.get("docket")
@@ -600,8 +726,11 @@ def compute_exact_match_verdict(
     def norm(s):
         return _norm(s) if s else ""
 
-    ld_norm = norm(local_docket)
-    lx_docket_norm = norm(lexis_docket)
+    # Strip -MR/-DG/-CR/-SC suffixes on BOTH sides so '2024-CA-0143-MR'
+    # (local) vs '2024-ca-0143' (Lexis) match — previously compared full-vs-
+    # stripped and reported a false docket mismatch.
+    ld_norm = norm(_strip_mr(local_docket) or local_docket)
+    lx_docket_norm = norm(_strip_mr(lexis_docket) or lexis_docket)
     docket_match = bool(ld_norm and lx_docket_norm and ld_norm == lx_docket_norm)
 
     court_score = _fuzzy_score(local_court, lexis_court) if (local_court and lexis_court) else 0.0
@@ -612,9 +741,13 @@ def compute_exact_match_verdict(
     title_score = _fuzzy_score(local_title, lexis_title) if (local_title and lexis_title) else 0.0
     title_match = title_score >= 85
 
-    ld = _norm_date(local_date)
-    lx = _norm_date(lexis_date)
-    date_match = bool(ld and lx and ld == lx)
+    # Date match when ANY local filing date equals ANY Lexis date. A document
+    # may carry several (e-filing / cert-of-service / FILED stamp), so a
+    # single differing date is not a mismatch — it's just a different one of
+    # several dates.
+    ld_set = {d for d in (_norm_date(x) for x in local_dates) if d}
+    lx_set = {d for d in (_norm_date(x) for x in lexis_dates) if d}
+    date_match = bool(ld_set and lx_set and (ld_set & lx_set))
 
     brief_match = _brief_type_compatible(local_title, lexis_title)
 
@@ -624,11 +757,20 @@ def compute_exact_match_verdict(
     verdict = "NEEDS_REVIEW"
     reasons: list[str] = []
 
+    # A genuine date mismatch requires a single date on EACH side that differs.
+    # When either side carries multiple dates and none overlap, the verdict is
+    # ambiguous (NEEDS_REVIEW), not NO_MATCH — the brief may simply carry a
+    # different filing date (e-filing vs FILED stamp) than the Lexis record.
     if cite:
+        single_date_mismatch = (
+            not date_match
+            and bool(ld_set) and bool(lx_set)
+            and len(ld_set) == 1 and len(lx_set) == 1
+        )
         if not brief_match:
             verdict = "NO_MATCH"
             reasons.append("brief-type mismatch")
-        elif date_match is False and ld and lx:
+        elif single_date_mismatch:
             verdict = "NO_MATCH"
             reasons.append(f"date mismatch ({local_date} vs {lexis_date})")
         elif not docket_match:
@@ -637,7 +779,7 @@ def compute_exact_match_verdict(
         else:
             # docket exact, brief type compatible
             date_ok = date_match or (
-                not lx and title_score >= 85 and (parties_match or missing_party_ok)
+                not lx_set and title_score >= 85 and (parties_match or missing_party_ok)
             )
             if date_ok:
                 verdict = "DUP_LA"
@@ -900,13 +1042,13 @@ def check_duplicate(session, audit, *, log: LogFn | None = None) -> dict[str, An
         return {"outcome": "NEEDS_REVIEW", "citation": cite, "reason": best.get("verdict_reason", "Partial/missing 5-field match — manual review"),
                 "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
 
-    # No verified 5-field match → check if clearly mismatched -> NO_MATCH, else INCLUDED
+    # No verified 5-field match → check if clearly mismatched (single-date on
+    # both sides) -> NO_MATCH, else INCLUDED
     local_title = audit.get("title") or (audit.get("fields") or {}).get("title")
     lexis_title = lexis_fields.get("title")
-    local_date = audit.get("date")
-    lexis_date = lexis_fields.get("date")
+    ld_set, lx_set = _date_sets(audit, lexis_fields)
     title_mismatch = bool(local_title and lexis_title and _brief_type_bucket(local_title) != _brief_type_bucket(lexis_title))
-    date_mismatch = bool(local_date and lexis_date and _norm_date(local_date) and _norm_date(lexis_date) and _norm_date(local_date) != _norm_date(lexis_date))
+    date_mismatch = _date_sets_mismatch(ld_set, lx_set)
     if title_mismatch or date_mismatch:
         return {"outcome": "NO_MATCH", "citation": cite, "reason": "No duplicate: title/date mismatch", "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
     return {"outcome": "INCLUDED", "citation": cite, "reason": "Partial/missing 5-field match — original brief, no duplicate", "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
@@ -1303,13 +1445,13 @@ def run_lexis_dup_stage(session, candidates, *, on_log=None, on_progress=None, i
                 outcome = {"outcome": "NEEDS_REVIEW", "citation": cite, "reason": best.get("verdict_reason", "Partial/missing 5-field match — manual review"),
                            "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
             else:
-                # Determine if clearly mismatched (title or date differs) -> NO_MATCH
+                # Determine if clearly mismatched (title/date differs on BOTH
+                # single dates) -> NO_MATCH; otherwise NEEDS_REVIEW.
                 local_title = audit.get("title") or (audit.get("fields") or {}).get("title")
                 lexis_title = lexis_fields.get("title")
-                local_date = audit.get("date")
-                lexis_date = lexis_fields.get("date")
+                ld_set, lx_set = _date_sets(audit, lexis_fields)
                 title_mismatch = bool(local_title and lexis_title and _norm(local_title) != _norm(lexis_title) and _brief_type_bucket(local_title) != _brief_type_bucket(lexis_title))
-                date_mismatch = bool(local_date and lexis_date and _norm_date(local_date) and _norm_date(lexis_date) and _norm_date(local_date) != _norm_date(lexis_date))
+                date_mismatch = _date_sets_mismatch(ld_set, lx_set)
                 if title_mismatch or date_mismatch:
                     outcome = {"outcome": "NO_MATCH", "citation": cite, "reason": "No duplicate: title/date mismatch", "five_field": ff, "osi_method": "document-view-text-only", "fields": lexis_fields}
                 else:
