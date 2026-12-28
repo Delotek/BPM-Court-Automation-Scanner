@@ -1,0 +1,38 @@
+from __future__ import annotations
+
+from PySide6.QtCore import QThread, Signal
+
+from bpm_court_autoscan.courts.oh_2nd.case_list import (
+    fetch_oh_2nd_filters,
+    fetch_oh_2nd_cases,
+)
+
+
+class Oh2ndWorker(QThread):
+    log_message = Signal(str, str)
+    status_changed = Signal(str)
+    progress_updated = Signal(int, int)
+    finished_result = Signal(object)
+    failed = Signal(str)
+
+    def __init__(self, mode: str, **kwargs) -> None:
+        super().__init__()
+        self.mode = mode
+        self.kwargs = kwargs
+        self._stop = False
+
+    def request_stop(self) -> None:
+        self._stop = True
+
+    def run(self) -> None:
+        try:
+            if self.mode == "filters":
+                res = fetch_oh_2nd_filters(headless=self.kwargs.get("headless", True))
+                self.finished_result.emit(res)
+            elif self.mode == "cases":
+                res = fetch_oh_2nd_cases(**self.kwargs)
+                self.finished_result.emit(res)
+            else:
+                self.failed.emit(f"Unknown mode: {self.mode}")
+        except Exception as exc:
+            self.failed.emit(str(exc))

@@ -54,3 +54,17 @@ nyscef_case_search.png
 *.log
 logs/
 later_check.csv
+
+
+# Installers and binaries
+*.exe
+*.msi
+*.iso
+
+# Python virtual environment
+.venv/
+venv/
+
+# Python cache
+__pycache__/
+*.pyc
