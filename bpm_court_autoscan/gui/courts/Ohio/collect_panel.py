@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import re
 import time
+from pathlib import Path
 from typing import Any
+
+from bpm_court_autoscan import default_output_dir
 
 from PySide6.QtCore import Qt, QUrl, QTimer
 from PySide6.QtGui import QDesktopServices
@@ -25,7 +28,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from bpm_court_autoscan.courts.oh_2nd.worker import Oh2ndWorker
+from bpm_court_autoscan.courts.Ohio.worker import Oh2ndWorker
 
 _OH2ND_STYLE = """
 QWidget#Oh2ndPanel {
@@ -278,6 +281,11 @@ def _format_case_number(raw_case_no: str, county: str) -> str:
 
     # Take the first case number if multiple are listed (e.g., "01CA31; 01CA32" or "02CA6 & 02CA7")
     first = re.split(r"[;&,]", raw)[0].strip()
+    c = (county or "").strip().lower()
+
+    # Montgomery County often lists bare numbers on the site (e.g., "30766" -> "CA30766")
+    if "montgomery" in c and first.isdigit():
+        return f"CA{int(first)}"
 
     # Match optional year (2 or 4 digits) + optional separator + CA + optional separator + number
     m = re.match(
@@ -302,7 +310,6 @@ def _format_case_number(raw_case_no: str, county: str) -> str:
             yyyy = raw_year
             yy = raw_year[-2:]
 
-    c = (county or "").strip().lower()
     if "champaign" in c and yyyy:
         return f"{yyyy} CA {num_int:05d}"
     if "clark" in c and yy:
@@ -353,8 +360,8 @@ class Oh2ndCollectPanel(QWidget):
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.setHandleWidth(12)
+        self.splitter = QSplitter(Qt.Orientation.Horizontal)
+        self.splitter.setHandleWidth(12)
 
         # ── LEFT PANEL: Search Filters & Opinions ──────────────────────
         left = QFrame()
@@ -428,10 +435,14 @@ class Oh2ndCollectPanel(QWidget):
 
         btn_row = QHBoxLayout()
         btn_row.setSpacing(8)
-        self.scan_btn = QPushButton("Scan && Retrieve")
+        self.scan_btn = QPushButton("Scan && Download")
         self.scan_btn.setObjectName("PrimaryButton")
         self.scan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.scan_btn.clicked.connect(self._scan)
+        self.scan_btn.setToolTip(
+            "Download Montgomery County briefs via Google Chrome "
+            "(solve any CAPTCHA in the browser window)"
+        )
+        self.scan_btn.clicked.connect(self._scan_and_download)
 
         self.stop_btn = QPushButton("Stop")
         self.stop_btn.setObjectName("DangerButton")
@@ -522,10 +533,10 @@ class Oh2ndCollectPanel(QWidget):
         self.hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         right_layout.addWidget(self.hint)
 
-        splitter.addWidget(left)
-        splitter.addWidget(right)
-        splitter.setSizes([430, 670])
-        root.addWidget(splitter)
+        self.splitter.addWidget(left)
+        self.splitter.addWidget(right)
+        self.splitter.setSizes([430, 670])
+        root.addWidget(self.splitter)
 
     def _build_table(self, headers: list[str]) -> QTableWidget:
         table = QTableWidget(0, len(headers))
@@ -651,6 +662,85 @@ class Oh2ndCollectPanel(QWidget):
         self._worker.finished_result.connect(self._on_cases)
         self._worker.failed.connect(self._on_failed)
         self._worker.start()
+
+    def _scan_and_download(self) -> None:
+        """Download Montgomery County briefs for rows in the docket table."""
+        if self._busy:
+            return
+
+        # Read rows directly from the docket table:
+        # County=col 1, Case No.=col 2, Case Caption=col 3, Case Format=col 4.
+        cases: list[dict[str, str]] = []
+        for row in range(self.docket_table.rowCount()):
+            def _cell(col: int) -> str:
+                item = self.docket_table.item(row, col)
+                return item.text().strip() if item is not None else ""
+
+            county = _cell(1)
+            if "montgomery" not in county.lower():
+                continue
+            cases.append(
+                {
+                    "county": county,
+                    "case_no": _cell(2),
+                    "case_caption": _cell(3),
+                    "case_format": _cell(4),
+                }
+            )
+
+        if not cases:
+            self.progress_label.setText(
+                "Scan Progress: no Montgomery County rows in the table — Load cases first"
+            )
+            return
+
+        self._busy = True
+        self._set_busy(True)
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.summary_strip.setText(f"Downloading {len(cases)} Montgomery brief(s)...")
+        self.progress_label.setText("Scan Progress: downloading (Google Chrome)...")
+
+        out_cfg = (self.config or {}).get("output", {})
+        output_dir = str(
+            Path(out_cfg.get("dir") or default_output_dir()) / "Montgomery"
+        )
+
+        self._worker = Oh2ndWorker(
+            mode="download",
+            cases=cases,
+            output_dir=output_dir,
+            headless=False,
+        )
+        self._worker.progress_updated.connect(self._on_download_progress)
+        self._worker.finished_result.connect(self._on_download_done)
+        self._worker.failed.connect(self._on_failed)
+        if self.on_status is not None:
+            # Surface CAPTCHA prompts and per-case download logs to the user.
+            self._worker.log_message.connect(
+                lambda msg, _status="INFO": self.on_status(msg)
+            )
+        self._worker.start()
+
+    def _on_download_progress(self, value: int, total: int) -> None:
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(max(0, min(100, int(value))))
+
+    def _on_download_done(self, res: Any) -> None:
+        self._busy = False
+        self._set_busy(False)
+        res = res or {}
+        n_dl = len(res.get("downloaded", []))
+        n_sk = len(res.get("skipped", []))
+        n_fail = len(res.get("failed", []))
+        self.progress_bar.setValue(100)
+        self.summary_strip.setText(
+            f"Montgomery download complete — {n_dl} downloaded, "
+            f"{n_sk} skipped, {n_fail} failed"
+        )
+        self.progress_label.setText(
+            f"Scan Progress: complete ({n_dl} briefs downloaded)"
+        )
 
     def _stop(self) -> None:
         if self._worker is not None and self._worker.isRunning():

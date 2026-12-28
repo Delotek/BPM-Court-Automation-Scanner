@@ -2,9 +2,12 @@ from __future__ import annotations
 
 from PySide6.QtCore import QThread, Signal
 
-from bpm_court_autoscan.courts.oh_2nd.case_list import (
-    fetch_oh_2nd_filters,
-    fetch_oh_2nd_cases,
+from bpm_court_autoscan.courts.Ohio.case_list import (
+    fetch_Ohio_filters,
+    fetch_Ohio_cases,
+)
+from bpm_court_autoscan.courts.Ohio.county.montgomery_download import (
+    download_montgomery_briefs,
 )
 
 
@@ -28,7 +31,7 @@ class Oh2ndWorker(QThread):
     def run(self) -> None:
         try:
             if self.mode == "filters":
-                res = fetch_oh_2nd_filters(headless=self.kwargs.get("headless", True))
+                res = fetch_Ohio_filters(headless=self.kwargs.get("headless", True))
                 self.finished_result.emit(res)
             elif self.mode == "cases":
                 if self.isInterruptionRequested() or self._stop:
@@ -42,10 +45,29 @@ class Oh2ndWorker(QThread):
                 kw.setdefault("source", kw.get("source", "2"))
                 kw["should_stop"] = lambda: self._stop or self.isInterruptionRequested()
                 self.progress_updated.emit(0, 100)
-                res = fetch_oh_2nd_cases(
+                res = fetch_Ohio_cases(
                     **kw,
                     on_progress=lambda info: self.progress.emit(info)
                 )
+                if self._stop or self.isInterruptionRequested():
+                    return
+                self.progress_updated.emit(100, 100)
+                self.finished_result.emit(res)
+            elif self.mode == "download":
+                if self.isInterruptionRequested() or self._stop:
+                    return
+                kw = dict(self.kwargs)
+                kw["headless"] = False
+                kw["should_stop"] = lambda: self._stop or self.isInterruptionRequested()
+                def _on_progress(idx: int, total: int, msg: str) -> None:
+                    self.progress_updated.emit(
+                        int(idx * 100 / total) if total else 0, 100
+                    )
+                    self.log_message.emit(msg, "INFO")
+
+                kw.setdefault("on_progress", _on_progress)
+                kw.setdefault("on_log", lambda msg: self.log_message.emit(msg, "INFO"))
+                res = download_montgomery_briefs(**kw)
                 if self._stop or self.isInterruptionRequested():
                     return
                 self.progress_updated.emit(100, 100)

@@ -48,12 +48,12 @@ def _extract_total_count(page) -> int | None:
     return None
 
 
-def fetch_oh_2nd_filters(headless: bool = True) -> dict[str, Any]:
+def fetch_Ohio_filters(headless: bool = True) -> dict[str, Any]:
     start_time = time.time()
 
     session = CDPBrowserSession(
         channel="chrome",
-        profile_dir=Path(default_output_dir()) / "oh_2nd_headless",
+        profile_dir=Path(default_output_dir()) / "Ohio_headless",
         headless=headless,
     )
     try:
@@ -83,7 +83,7 @@ def fetch_oh_2nd_filters(headless: bool = True) -> dict[str, Any]:
         session.disconnect()
 
         elapsed = time.time() - start_time
-        print(f"[OHCOA] fetch_oh_2nd_filters completed in {elapsed:.2f}s")
+        print(f"[OHCOA] fetch_Ohio_filters completed in {elapsed:.2f}s")
         print(f"[OHCOA]   Years: {len(filters['year_from'])}, Counties: {len(filters['county'])}")
 
         return filters
@@ -93,7 +93,7 @@ def fetch_oh_2nd_filters(headless: bool = True) -> dict[str, Any]:
         ) from exc
 
 
-def fetch_oh_2nd_cases(
+def fetch_Ohio_cases(
     source: str = "2",
     year_from: str = "",
     year_to: str | None = None,
@@ -110,7 +110,7 @@ def fetch_oh_2nd_cases(
 
     session = CDPBrowserSession(
         channel="chrome",
-        profile_dir=Path(default_output_dir()) / "oh_2nd_headless",
+        profile_dir=Path(default_output_dir()) / "Ohio_headless",
         headless=headless,
     )
     try:
@@ -278,7 +278,7 @@ def fetch_oh_2nd_cases(
         session.disconnect()
 
         elapsed = time.time() - start_time
-        print(f"[OHCOA] fetch_oh_2nd_cases completed in {elapsed:.2f}s")
+        print(f"[OHCOA] fetch_Ohio_cases completed in {elapsed:.2f}s")
         print(f"[OHCOA]   Total cases: {len(results)}")
 
         return results

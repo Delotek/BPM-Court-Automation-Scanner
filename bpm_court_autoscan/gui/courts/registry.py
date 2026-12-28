@@ -5,7 +5,7 @@ from typing import Any, Callable
 from PySide6.QtWidgets import QWidget
 
 from bpm_court_autoscan.gui.collect_tab import CollectTab
-from bpm_court_autoscan.gui.courts.oh_2nd.collect_panel import Oh2ndCollectPanel
+from bpm_court_autoscan.gui.courts.Ohio.collect_panel import Oh2ndCollectPanel
 
 
 def create_court_panel(
@@ -23,7 +23,7 @@ def create_court_panel(
             parent=parent,
         )
         return panel
-    if court_id == "oh_2nd":
+    if court_id == "Ohio":
         return Oh2ndCollectPanel(
             config,
             on_status,

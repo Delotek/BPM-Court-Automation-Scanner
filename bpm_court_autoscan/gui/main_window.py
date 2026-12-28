@@ -748,7 +748,7 @@ class MainWindow(QMainWindow):
         if text == "New York — AD2 (NYSCEF)":
             court_id = "ny_ad2"
         elif text == "Ohio — 2nd District (OHCOA)":
-            court_id = "oh_2nd"
+            court_id = "Ohio"
         else:
             return
         if court_id not in self._court_panels:
@@ -878,8 +878,8 @@ class MainWindow(QMainWindow):
 
         # For OH 2nd District, trigger filter loading via on_connect()
         court_text = self._active_court()
-        court_id = "oh_2nd" if court_text == "Ohio — 2nd District (OHCOA)" else "ny_ad2"
-        if court_id == "oh_2nd" and hasattr(self.collect_tab, "on_connect"):
+        court_id = "Ohio" if court_text == "Ohio — 2nd District (OHCOA)" else "ny_ad2"
+        if court_id == "Ohio" and hasattr(self.collect_tab, "on_connect"):
             self.collect_tab.on_connect()
             return  # OH 2nd loads filters directly, no ConnectBrowserWorker
 
@@ -1024,7 +1024,7 @@ class MainWindow(QMainWindow):
     def _refresh_secondary_tabs(self) -> None:
         # OH 2nd District panel reports its own connection state via
         # connection_state(); sync the header Connect button accordingly.
-        panel = self._court_panels.get("oh_2nd")
+        panel = self._court_panels.get("Ohio")
         if panel is not None and panel is self.collect_tab:
             state = getattr(panel, "connection_state", lambda: "idle")()
             if state == "connected":
