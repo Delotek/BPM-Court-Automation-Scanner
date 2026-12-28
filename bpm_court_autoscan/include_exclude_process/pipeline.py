@@ -45,7 +45,7 @@ from bpm_court_autoscan.include_exclude_process.rules_engine import (
 )
 
 LogFn = Callable[[str, str], None]
-ProgressFn = Callable[[int, int], None]  # (current, total)
+ProgressFn = Callable[[int, int, str], None]  # (current, total, status)
 
 # Decision → output folder mapping (user-confirmed; folders unchanged).
 _DECISION_TO_CATEGORY = {
@@ -206,7 +206,7 @@ def run_auto_process(
                 break
             processed += 1
             if on_progress is not None:
-                on_progress(processed, total)
+                on_progress(processed, total, "[2/5] Auditing PDFs")
 
             try:
                 audit = classify_pdf_local(src, court_mode=court_mode)
@@ -289,7 +289,11 @@ def run_auto_process(
     # Single per-PDF loop: Lexis check + route + body check happen together per
     # PDF so each result streams to the UI as soon as that PDF is done.
     log("[2/5] Processing PDFs end-to-end (Lexis + route + body check per PDF)...", "PROCESSING")
+    _loop_idx = 0
     for p in pending:
+        _loop_idx += 1
+        if on_progress is not None:
+            on_progress(_loop_idx, max(total,1), "[2/5] Processing PDFs")
         if stopped():
             log("Stop requested — aborting per-PDF loop.", "WARNING")
             break
@@ -578,6 +582,10 @@ def run_auto_process(
             "src": str(src),
             "dst": str(dst_path) if dst_path else "",
             "category": final_category,
+            "dupla_checked": bool(enable_lexis_dupla),
+            "dupla_matched": bool(is_dupla),
+            "deleted_page_count": len(deleted_pages_list),
+            "body_violation": bool("Body violation" in str(record.get("reason") or "")),
             "decision": decision,
             "final_name": final_name,
             "reason": (record.get("reason") or " | ".join(record.get("reasons", [])) or audit.get("reason", "")),

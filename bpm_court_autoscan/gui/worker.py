@@ -950,7 +950,7 @@ class ProcessorWorker(QThread):
                 exclude_body_violations=self.exclude_body_violations,
                 lexis_session=lexis_session,
                 on_log=lambda msg, level="INFO": self.log.emit(msg, level),
-                on_progress=lambda current, total: self.progress.emit(current, total, ""),
+                on_progress=lambda current, total, status="": self.progress.emit(current, total, status),
                 on_item=self.item_processed.emit,
                 is_stopped=self.stop_event.is_set,
             )

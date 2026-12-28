@@ -49,6 +49,7 @@ from bpm_court_autoscan import APP_TITLE, __version__, default_config_path, app_
 from bpm_court_autoscan.browser_session import open_in_msedge_immediately
 from bpm_court_autoscan.gui.auto_process_tab import AutoProcessTab
 from bpm_court_autoscan.gui.collect_tab import CollectTab
+from bpm_court_autoscan.gui.courts.registry import create_court_panel
 from bpm_court_autoscan.gui.responsive import compute_ui_scale, scale_margins, scale_px
 from bpm_court_autoscan.gui.settings_dialog import (
     AboutDialog,
@@ -704,7 +705,10 @@ class MainWindow(QMainWindow):
         self.auto_process_tab.folders_changed.connect(self._on_auto_process_folders_changed)
         self.auto_process_tab.lexis_site_changed.connect(self._on_auto_process_lexis_site_changed)
 
-        self.tab_stack.addWidget(self.collect_tab)
+        self._court_panels = {"ny_ad2": self.collect_tab}
+        self.court_stack = QStackedWidget()
+        self.court_stack.addWidget(self.collect_tab)
+        self.tab_stack.addWidget(self.court_stack)
         self.tab_stack.addWidget(self.auto_process_tab)
 
         self.tab_bar.currentChanged.connect(self._on_tab_changed)
@@ -715,11 +719,11 @@ class MainWindow(QMainWindow):
         self.court_combo.addItem("Select a court...")
         self.court_combo.addItem("New York — AD2 (NYSCEF)")
         self.court_combo.addItem("Kentucky — C-Track (KYCOA / KYSUP) — coming later")
-        self.court_combo.addItem("Ohio — 2nd District (OHCOA) — coming later")
+        self.court_combo.addItem("Ohio — 2nd District (OHCOA)")
 
         model = self.court_combo.model()
         if isinstance(model, QStandardItemModel):
-            for disabled_row in (2, 3):
+            for disabled_row in (2,):
                 item = model.item(disabled_row)
                 if item is not None:
                     item.setEnabled(False)
@@ -738,6 +742,22 @@ class MainWindow(QMainWindow):
         pass
 
     def _on_court_selection_changed(self, index: int) -> None:
+        if self.collect_tab.is_busy():
+            return
+        text = self.court_combo.currentText()
+        if text == "New York — AD2 (NYSCEF)":
+            court_id = "ny_ad2"
+        elif text == "Ohio — 2nd District (OHCOA)":
+            court_id = "oh_2nd"
+        else:
+            return
+        if court_id not in self._court_panels:
+            panel = create_court_panel(court_id, self.config, self.set_status, self._refresh_secondary_tabs, self)
+            self._court_panels[court_id] = panel
+            self.court_stack.addWidget(panel)
+        self.collect_tab = self._court_panels[court_id]
+        self.court_stack.setCurrentWidget(self.collect_tab)
+        self.collect_tab.update_config(self.config)
         self._connect_failed = False
         self._set_connect_buttons()
 

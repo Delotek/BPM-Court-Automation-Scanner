@@ -1,0 +1,1 @@
+"""Court panel registry for the Manual Court Collection tab."""
