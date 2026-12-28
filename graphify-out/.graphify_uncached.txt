@@ -1,0 +1,43 @@
+D:\Projects\bpm_court_autoscan\.clinerules\project-sync.md
+D:\Projects\bpm_court_autoscan\.github\copilot-instructions.md
+D:\Projects\bpm_court_autoscan\AGENTS.md
+D:\Projects\bpm_court_autoscan\CLAUDE.md
+D:\Projects\bpm_court_autoscan\PROJECT_COMPLETION_SUMMARY.md
+D:\Projects\bpm_court_autoscan\README.md
+D:\Projects\bpm_court_autoscan\audit_report.md
+D:\Projects\bpm_court_autoscan\audit_status.md
+D:\Projects\bpm_court_autoscan\bpm_court_autoscan\gui\assets\ny_ad2_workflow_guide.html
+D:\Projects\bpm_court_autoscan\changes_summary.md
+D:\Projects\bpm_court_autoscan\changes_summary2.md
+D:\Projects\bpm_court_autoscan\docs\GUI_MAP.md
+D:\Projects\bpm_court_autoscan\docs\LEXIS_AUTOMATION_ACTUAL.md
+D:\Projects\bpm_court_autoscan\docs\LEXIS_DUPLA_RULES.md
+D:\Projects\bpm_court_autoscan\docs\LIVE_SITE_VERIFICATION_PROCEDURE.md
+D:\Projects\bpm_court_autoscan\docs\PROJECT_CONTEXT.md
+D:\Projects\bpm_court_autoscan\docs\PROJECT_STATUS.md
+D:\Projects\bpm_court_autoscan\docs\bpm_checkbox_rules_reference.md
+D:\Projects\bpm_court_autoscan\docs\notes\BPM_COURT_AUTOSCAN_RECREATION_PROMPT_v3.md
+D:\Projects\bpm_court_autoscan\docs\notes\Github Application Update.txt
+D:\Projects\bpm_court_autoscan\docs\notes\Improve_Collection_Prompt.md
+D:\Projects\bpm_court_autoscan\docs\notes\Lexis Duplicate Prompt Checking.txt
+D:\Projects\bpm_court_autoscan\docs\notes\Lexis Duplicate Rules.txt
+D:\Projects\bpm_court_autoscan\docs\notes\NEXT_CHAT_PROMPT.md
+D:\Projects\bpm_court_autoscan\docs\recon_lexis_stage2_report.md
+D:\Projects\bpm_court_autoscan\docs\superpowers\plans\2026-12-18-browser-close-guard.md
+D:\Projects\bpm_court_autoscan\docs\superpowers\plans\2026-12-19-fresh-edge-profile.md
+D:\Projects\bpm_court_autoscan\docs\superpowers\plans\2026-12-19-persistent-chrome-profile.md
+D:\Projects\bpm_court_autoscan\docs\superpowers\plans\2026-12-25-bpm-job-aid-rules-engine.md
+D:\Projects\bpm_court_autoscan\docs\superpowers\specs\2026-12-18-browser-close-guard-design.md
+D:\Projects\bpm_court_autoscan\docs\superpowers\specs\2026-12-19-fresh-edge-profile-design.md
+D:\Projects\bpm_court_autoscan\docs\superpowers\specs\2026-12-19-persistent-chrome-profile-design.md
+D:\Projects\bpm_court_autoscan\docs\superpowers\specs\2026-12-25-bpm-job-aid-rules-engine-design.md
+D:\Projects\bpm_court_autoscan\docs\workflow_guide\ny_ad2_workflow_guide.html
+D:\Projects\bpm_court_autoscan\requirements.txt
+D:\Projects\bpm_court_autoscan\summary.txt
+D:\Projects\bpm_court_autoscan\d.pdf
+D:\Projects\bpm_court_autoscan\docs\workflow_guide\BPM Court AutoScan — Complete GitHub & Release Guide.pdf
+D:\Projects\bpm_court_autoscan\docs\workflow_guide\BPM Court AutoScan — GUI Widget Map.pdf
+D:\Projects\bpm_court_autoscan\docs\workflow_guide\NY AD2 Workflow Guide.pdf
+D:\Projects\bpm_court_autoscan\t.pdf
+D:\Projects\bpm_court_autoscan\t2.pdf
+D:\Projects\bpm_court_autoscan\assets\app_icon.png

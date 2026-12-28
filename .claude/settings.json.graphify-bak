@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./BPMCourtAutoScan_Data/**)",
+      "Read(./chrome_profile/**)",
+      "Read(./browser_profile/**)",
+      "Read(./.venv/**)",
+      "Read(./**/__pycache__/**)",
+      "Read(./**/*.log)"
+    ]
+  }
+}

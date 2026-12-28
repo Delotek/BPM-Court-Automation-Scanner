@@ -87,7 +87,12 @@ def is_profile_busy(profile_dir: Path | str) -> bool:
 
 # Launch args allowed on the clean browser. Nothing else — especially no
 # automation switches — may be added.
-_CLEAN_LAUNCH_FLAGS = ("--no-first-run", "--no-default-browser-check")
+_CLEAN_LAUNCH_FLAGS = (
+    "--no-first-run",
+    "--no-default-browser-check",
+    "--disable-extensions",
+    "--disable-background-networking",
+)
 
 _FORBIDDEN_LAUNCH_ARGS = (
     "--enable-automation",
@@ -337,11 +342,13 @@ class CDPBrowserSession:
         profile_dir: Path | str | None = None,
         executable_path: str | None = None,
         on_log: Callable[[str], None] | None = None,
+        headless: bool = False,
     ) -> None:
         self.channel = channel.lower()
         self.profile_dir = Path(profile_dir) if profile_dir is not None else None
         self.executable_path = executable_path
         self.on_log = on_log
+        self.headless = bool(headless)
         self.pw: Playwright | None = None
         self.browser: Browser | None = None
         self.context: BrowserContext | None = None
@@ -499,6 +506,7 @@ class CDPBrowserSession:
                     f"--remote-debugging-port={port}",
                     f"--user-data-dir={profile_dir}",
                     *_CLEAN_LAUNCH_FLAGS,
+                    *([ "--headless=new" ] if self.headless else []),
                 ]
             )
             self.port = port

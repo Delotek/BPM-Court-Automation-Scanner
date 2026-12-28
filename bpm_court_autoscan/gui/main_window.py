@@ -876,6 +876,13 @@ class MainWindow(QMainWindow):
         self.set_status(message)
         self.collect_tab.append_log(message, "PROCESSING")
 
+        # For OH 2nd District, trigger filter loading via on_connect()
+        court_text = self._active_court()
+        court_id = "oh_2nd" if court_text == "Ohio — 2nd District (OHCOA)" else "ny_ad2"
+        if court_id == "oh_2nd" and hasattr(self.collect_tab, "on_connect"):
+            self.collect_tab.on_connect()
+            return  # OH 2nd loads filters directly, no ConnectBrowserWorker
+
         worker = ConnectBrowserWorker(self.config, parent=self)
         self._connect_worker = worker
         worker.log_message.connect(
@@ -1015,7 +1022,20 @@ class MainWindow(QMainWindow):
         self.court_bar.setVisible(idx == 0)
 
     def _refresh_secondary_tabs(self) -> None:
-        pass
+        # OH 2nd District panel reports its own connection state via
+        # connection_state(); sync the header Connect button accordingly.
+        panel = self._court_panels.get("oh_2nd")
+        if panel is not None and panel is self.collect_tab:
+            state = getattr(panel, "connection_state", lambda: "idle")()
+            if state == "connected":
+                self._connecting = False
+                self._connected = True
+                self._connect_failed = False
+            elif state == "failed":
+                self._connecting = False
+                self._connected = False
+                self._connect_failed = True
+        self._set_connect_buttons()
 
     def _on_menu_clear_clicked(self) -> None:
         self.collect_tab.clear_screen_and_optionally_state()

@@ -1,13 +1,22 @@
 from __future__ import annotations
 
+import re
+import time
 from typing import Any
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QUrl, QTimer
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QApplication,
+    QComboBox,
     QFrame,
+    QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
     QLineEdit,
+    QProgressBar,
     QPushButton,
     QSplitter,
     QTableWidget,
@@ -16,8 +25,298 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-OH_DOCKET_URL = "https://www.seconddistrictcoa.org/about_the_second_district/weekly_dockets/index.php"
-OH_OPINIONS_URL = "https://www.seconddistrictcoa.org/about_the_second_district/summaries_and_opinions/index.php"
+from bpm_court_autoscan.courts.oh_2nd.worker import Oh2ndWorker
+
+_OH2ND_STYLE = """
+QWidget#Oh2ndPanel {
+    background: transparent;
+    color: #e2e8f0;
+    font-family: "Segoe UI", "Inter", sans-serif;
+    font-size: 12px;
+}
+
+QFrame#PanelFrame {
+    background-color: #0f172a;
+    border: 1px solid #1e293b;
+    border-radius: 10px;
+}
+
+QLabel#StepGuidePill {
+    background-color: rgba(16, 185, 129, 0.12);
+    color: #34d399;
+    border: 1px solid rgba(16, 185, 129, 0.35);
+    border-radius: 6px;
+    padding: 5px 10px;
+    font-weight: 600;
+    font-size: 12px;
+}
+
+QLabel#FilterLabel {
+    color: #94a3b8;
+    font-size: 11px;
+    font-weight: 600;
+    padding-left: 2px;
+}
+
+QComboBox, QLineEdit {
+    background-color: #111827;
+    color: #f1f5f9;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 4px 10px;
+    min-height: 26px;
+    selection-background-color: #059669;
+}
+
+QComboBox:hover, QLineEdit:hover {
+    border-color: #475569;
+}
+
+QComboBox:focus, QLineEdit:focus {
+    border-color: #10b981;
+    background-color: #0b1220;
+}
+
+QComboBox::drop-down {
+    border: none;
+    width: 24px;
+}
+
+QComboBox QAbstractItemView {
+    background-color: #0f172a;
+    color: #f1f5f9;
+    border: 1px solid #334155;
+    selection-background-color: #065f46;
+    selection-color: #ecfdf5;
+    outline: 0;
+}
+
+QComboBox QAbstractItemView::item {
+    min-height: 24px;
+    padding: 2px 8px;
+}
+
+QPushButton {
+    background-color: #1e293b;
+    color: #e2e8f0;
+    border: 1px solid #334155;
+    border-radius: 6px;
+    padding: 7px 14px;
+    font-weight: 600;
+    font-size: 12px;
+}
+
+QPushButton:hover:enabled {
+    background-color: #273549;
+    border-color: #475569;
+}
+
+QPushButton:pressed:enabled {
+    background-color: #162032;
+}
+
+QPushButton:disabled {
+    color: #64748b;
+    background-color: #131c2e;
+    border-color: #1e293b;
+}
+
+QPushButton#PrimaryButton {
+    background-color: #10b981;
+    color: #052e16;
+    border: 1px solid #34d399;
+}
+
+QPushButton#PrimaryButton:hover:enabled {
+    background-color: #34d399;
+}
+
+QPushButton#PrimaryButton:pressed:enabled {
+    background-color: #059669;
+    color: #ecfdf5;
+}
+
+QPushButton#PrimaryButton:disabled {
+    background-color: #164e3d;
+    color: #6ee7b7;
+    border-color: #1f6b53;
+}
+
+QPushButton#DangerButton:hover:enabled {
+    background-color: rgba(239, 68, 68, 0.16);
+    border-color: rgba(239, 68, 68, 0.55);
+    color: #fca5a5;
+}
+
+QFrame#LogCard {
+    background-color: #0b1220;
+    border: 1px solid #1e293b;
+    border-radius: 8px;
+}
+
+QLabel#SummaryStrip {
+    color: #cbd5e1;
+    font-weight: 600;
+    font-size: 12px;
+}
+
+QLabel#ProgressMeta {
+    color: #94a3b8;
+    font-size: 11px;
+}
+
+QProgressBar {
+    background-color: #1e293b;
+    border: none;
+    border-radius: 6px;
+    text-align: center;
+    color: #f8fafc;
+    font-size: 10px;
+    font-weight: 600;
+}
+
+QProgressBar::chunk {
+    background-color: #10b981;
+    border-radius: 6px;
+}
+
+QTableWidget {
+    background-color: #0b1220;
+    alternate-background-color: #0f172a;
+    color: #e2e8f0;
+    border: 1px solid #1e293b;
+    border-radius: 8px;
+    gridline-color: #1e293b;
+    selection-background-color: rgba(16, 185, 129, 0.18);
+    selection-color: #f8fafc;
+    outline: 0;
+}
+
+QTableWidget::item {
+    padding: 4px 8px;
+    border: none;
+}
+
+QTableWidget::item:selected {
+    background-color: rgba(16, 185, 129, 0.20);
+    color: #ecfdf5;
+}
+
+QHeaderView::section {
+    background-color: #172033;
+    color: #cbd5e1;
+    border: none;
+    border-bottom: 1px solid #334155;
+    border-right: 1px solid #1e293b;
+    padding: 7px 8px;
+    font-weight: 600;
+    font-size: 11px;
+}
+
+QScrollBar:vertical, QScrollBar:horizontal {
+    background: #0b1220;
+    width: 10px;
+    height: 10px;
+    margin: 0;
+}
+
+QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
+    background: #334155;
+    border-radius: 5px;
+    min-height: 24px;
+    min-width: 24px;
+}
+
+QScrollBar::handle:vertical:hover, QScrollBar::handle:horizontal:hover {
+    background: #475569;
+}
+
+QScrollBar::add-line, QScrollBar::sub-line {
+    width: 0;
+    height: 0;
+}
+
+QLabel#HintBanner {
+    background-color: #0b1220;
+    color: #cbd5e1;
+    border: 1px solid #1e293b;
+    border-left: 3px solid #10b981;
+    border-radius: 6px;
+    padding: 8px 12px;
+    font-size: 11px;
+}
+
+QSplitter::handle {
+    background: transparent;
+}
+"""
+
+
+def _normalize_options(raw_options: list[dict[str, Any]]) -> list[dict[str, str]]:
+    """Expand any newline-concatenated option labels into clean single items."""
+    cleaned: list[dict[str, str]] = []
+    for opt in raw_options or []:
+        raw_label = str(opt.get("label", ""))
+        raw_value = str(opt.get("value", ""))
+        lines = [line.strip() for line in raw_label.splitlines() if line.strip()]
+        if len(lines) <= 1:
+            if lines:
+                cleaned.append({"label": lines[0], "value": raw_value or lines[0]})
+        else:
+            values = [v.strip() for v in raw_value.splitlines() if v.strip()]
+            for idx, line in enumerate(lines):
+                val = values[idx] if len(values) == len(lines) else line
+                cleaned.append({"label": line, "value": val})
+    return cleaned
+
+
+def _format_case_number(raw_case_no: str, county: str) -> str:
+    """Convert raw court case numbers into county-specific search formats."""
+    raw = (raw_case_no or "").strip()
+    if not raw:
+        return ""
+
+    # Take the first case number if multiple are listed (e.g., "01CA31; 01CA32" or "02CA6 & 02CA7")
+    first = re.split(r"[;&,]", raw)[0].strip()
+
+    # Match optional year (2 or 4 digits) + optional separator + CA + optional separator + number
+    m = re.match(
+        r"^(?:(\d{2,4})\s*[-\s]?)?(?:CA|C\.A\.)\s*[-\s]?(\d+)$",
+        first,
+        re.IGNORECASE,
+    )
+    if not m:
+        return raw  # Leave untouched if it doesn't match a standard CA pattern
+
+    raw_year, raw_num = m.group(1), m.group(2)
+    num_int = int(raw_num)
+
+    # Normalize year to 2-digit and 4-digit forms
+    yy = ""
+    yyyy = ""
+    if raw_year:
+        if len(raw_year) == 2:
+            yy = raw_year
+            yyyy = f"20{raw_year}" if int(raw_year) < 50 else f"19{raw_year}"
+        else:
+            yyyy = raw_year
+            yy = raw_year[-2:]
+
+    c = (county or "").strip().lower()
+    if "champaign" in c and yyyy:
+        return f"{yyyy} CA {num_int:05d}"
+    if "clark" in c and yy:
+        return f"{yy}CA{num_int:04d}"
+    if "darke" in c and yy:
+        return f"{yy}CA{num_int:05d}"
+    if "greene" in c and yyyy:
+        return f"{yyyy} CA {num_int:04d}"
+    if "miami" in c and yyyy:
+        return f"{yyyy} COURT OF APPEALS {num_int}"
+    if "montgomery" in c:
+        return f"CA{num_int}"
+
+    return raw
 
 
 class Oh2ndCollectPanel(QWidget):
@@ -29,88 +328,552 @@ class Oh2ndCollectPanel(QWidget):
         parent: QWidget | None = None,
     ) -> None:
         super().__init__(parent)
+        self.setObjectName("Oh2ndPanel")
+        self.setStyleSheet(_OH2ND_STYLE)
+
         self.config = config
         self.on_status = on_status
         self.on_state_changed = on_state_changed
         self._busy = False
+        self._worker: Oh2ndWorker | None = None
+        self._rows: list[dict[str, str]] = []
+        self._filtered_rows: list[dict[str, str]] = []
+        # Connection state reported to the main window via on_state_changed().
+        self._connect_state = "idle"  # idle | connecting | connected | failed
+        # Load button spinner & exact remaining-rows countdown state
+        self._load_spinner_timer = QTimer()
+        self._load_spinner_timer.timeout.connect(self._update_load_spinner)
+        self._load_spinner_start_time = None
+        self._load_spinner_chars = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+        self._load_spinner_idx = 0
+        self._load_remaining_rows: int | None = None
+        self._load_retrieved_rows: int = 0
+        self._load_total_rows: int | None = None
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
+
         splitter = QSplitter(Qt.Orientation.Horizontal)
         splitter.setHandleWidth(12)
 
-        # Left panel
+        # ── LEFT PANEL: Search Filters & Opinions ──────────────────────
         left = QFrame()
         left.setObjectName("PanelFrame")
         left_layout = QVBoxLayout(left)
-        pill = QLabel("2. Select period")
+        left_layout.setContentsMargins(14, 14, 14, 14)
+        left_layout.setSpacing(10)
+
+        pill = QLabel("1. Search Filters & Opinions (Supreme Court of Ohio)")
         pill.setObjectName("StepGuidePill")
         left_layout.addWidget(pill)
-        self.summary_strip = QLabel("No cases matched")
-        self.summary_strip.setObjectName("SummaryStrip")
-        left_layout.addWidget(self.summary_strip)
-        self.docket_table = QTableWidget(0, 4)
-        self.docket_table.setHorizontalHeaderLabels(["Date", "County", "Docket PDF", "Status"])
-        left_layout.addWidget(self.docket_table, 1)
-        step3 = QLabel("3. Download")
-        step3.setObjectName("StepGuidePill")
-        left_layout.addWidget(step3)
+
+        # Clean 3-column filter grid (Sources | Year | County)
+        filter_grid = QGridLayout()
+        filter_grid.setHorizontalSpacing(10)
+        filter_grid.setVerticalSpacing(5)
+
+        lbl_source = QLabel("Sources")
+        lbl_year = QLabel("Year")
+        lbl_county = QLabel("County")
+        for lbl in (lbl_source, lbl_year, lbl_county):
+            lbl.setObjectName("FilterLabel")
+
+        self.source = QComboBox()
+        self.source.setPlaceholderText("Select Source")
+        self.source.setMaxVisibleItems(15)
+        self.source.setMinimumHeight(34)
+
+        self.year = QComboBox()
+        self.year.setPlaceholderText("Year")
+        self.year.setMaxVisibleItems(15)
+        self.year.setMinimumHeight(34)
+        self.year.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.year.setMinimumWidth(72)
+        self.year.setMaximumWidth(76)
+
+        self.county = QComboBox()
+        self.county.setPlaceholderText("County")
+        self.county.setMaxVisibleItems(15)
+        self.county.setMinimumHeight(34)
+        self.county.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.county.setMinimumWidth(108)
+        self.county.setMaximumWidth(122)
+
+        # No currentIndexChanged connections for source/year/county — fetch only on Load button click.
+
+        # Small Load button to the right of County: fetches cases for the
+        # currently selected Sources/Year/County.
+        self.load_btn = QPushButton("Load")
+        self.load_btn.setObjectName("PrimaryButton")
+        self.load_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.load_btn.setFixedSize(72, 34)  # Strict fixed size — never jumps or resizes
+        self.load_btn.setToolTip("Load cases for selected Source, Year, and County")
+        self.load_btn.clicked.connect(self._scan)
+
+        filter_grid.addWidget(lbl_source, 0, 0)
+        filter_grid.addWidget(lbl_year, 0, 1)
+        filter_grid.addWidget(lbl_county, 0, 2)
+        filter_grid.addWidget(QLabel(""), 0, 3)
+
+        filter_grid.addWidget(self.source, 1, 0)
+        filter_grid.addWidget(self.year, 1, 1)
+        filter_grid.addWidget(self.county, 1, 2)
+        filter_grid.addWidget(self.load_btn, 1, 3)
+
+        filter_grid.setColumnStretch(0, 1)  # Sources
+        filter_grid.setColumnStretch(1, 0)  # Year stays snug
+        filter_grid.setColumnStretch(2, 0)  # County stays snug
+        filter_grid.setColumnStretch(3, 0)  # Load button stays snug
+        left_layout.addLayout(filter_grid)
+
         btn_row = QHBoxLayout()
-        self.scan_btn = QPushButton("Scan")
+        btn_row.setSpacing(8)
+        self.scan_btn = QPushButton("Scan && Retrieve")
         self.scan_btn.setObjectName("PrimaryButton")
+        self.scan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.scan_btn.clicked.connect(self._scan)
+
         self.stop_btn = QPushButton("Stop")
+        self.stop_btn.setObjectName("DangerButton")
+        self.stop_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.clicked.connect(self._stop)
+
         self.rescan_btn = QPushButton("Re-scan")
-        self.opinions_btn = QPushButton("Opinions")
-        for b in (self.scan_btn, self.stop_btn, self.rescan_btn, self.opinions_btn):
+        self.rescan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.rescan_btn.clicked.connect(self._scan)
+
+        for b in (self.scan_btn, self.stop_btn, self.rescan_btn):
             btn_row.addWidget(b)
         left_layout.addLayout(btn_row)
+
         progress_card = QFrame()
         progress_card.setObjectName("LogCard")
         progress_layout = QVBoxLayout(progress_card)
-        progress_layout.addWidget(QLabel("Scan Progress"))
-        left_layout.addWidget(progress_card)
-        self.dockets_btn = QPushButton("Open Dockets Page")
-        self.dockets_btn.clicked.connect(lambda: self._open_url(OH_DOCKET_URL))
-        self.opinions_open_btn = QPushButton("Open Opinions Page")
-        self.opinions_open_btn.clicked.connect(lambda: self._open_url(OH_OPINIONS_URL))
-        left_layout.addWidget(self.dockets_btn)
-        left_layout.addWidget(self.opinions_open_btn)
+        progress_layout.setContentsMargins(12, 10, 12, 10)
+        progress_layout.setSpacing(6)
 
-        # Right panel
+        self.summary_strip = QLabel("Connect to load filters")
+        self.summary_strip.setObjectName("SummaryStrip")
+        progress_layout.addWidget(self.summary_strip)
+
+        self.progress_bar = QProgressBar()
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_bar.setTextVisible(True)
+        self.progress_bar.setFixedHeight(18)
+        progress_layout.addWidget(self.progress_bar)
+
+        self.progress_label = QLabel("Scan Progress: idle")
+        self.progress_label.setObjectName("ProgressMeta")
+        progress_layout.addWidget(self.progress_label)
+        left_layout.addWidget(progress_card)
+
+        self.docket_table = self._build_table(
+            ["#", "County", "Case No.", "Case Caption", "Case Format", "Posted"]
+        )
+        self.docket_table.setColumnWidth(0, 38)
+        left_layout.addWidget(self.docket_table, 1)
+
+        # ── RIGHT PANEL: Collected Court Records ───────────────────────
         right = QFrame()
         right.setObjectName("PanelFrame")
         right_layout = QVBoxLayout(right)
-        search = QLineEdit()
-        search.setPlaceholderText("Search...")
-        right_layout.addWidget(search)
+        right_layout.setContentsMargins(14, 14, 14, 14)
+        right_layout.setSpacing(10)
+
+        right_pill = QLabel("2. Collected Court Records & Opinions")
+        right_pill.setObjectName("StepGuidePill")
+        right_layout.addWidget(right_pill)
+
         toolbar = QHBoxLayout()
-        open_pdfs = QPushButton("Open PDFs")
-        open_pdfs.setObjectName("PrimaryButton")
-        mark_btn = QPushButton("Mark / Unmark")
-        copy_btn = QPushButton("Copy Case #")
-        for b in (open_pdfs, mark_btn, copy_btn):
+        toolbar.setSpacing(8)
+        self.search_box = QLineEdit()
+        self.search_box.setPlaceholderText("Search case #, caption, summary, judge, or county...")
+        self.search_box.setClearButtonEnabled(True)
+        self.search_box.textChanged.connect(self._apply_search)
+        toolbar.addWidget(self.search_box, 1)
+
+        self.open_pdfs_btn = QPushButton("Open PDFs")
+        self.open_pdfs_btn.setObjectName("PrimaryButton")
+        self.open_pdfs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_pdfs_btn.clicked.connect(self._open_selected_pdf)
+
+        self.mark_btn = QPushButton("Mark / Unmark")
+        self.mark_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        self.copy_btn = QPushButton("Copy Case #")
+        self.copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.copy_btn.clicked.connect(self._copy_case_no)
+
+        for b in (self.open_pdfs_btn, self.mark_btn, self.copy_btn):
             toolbar.addWidget(b)
         right_layout.addLayout(toolbar)
-        self.matched_table = QTableWidget(0, 4)
-        self.matched_table.setHorizontalHeaderLabels(["Date", "County", "Docket PDF", "Status"])
+
+        self.matched_table = self._build_table(
+            ["Case No.", "Case Caption", "Summary / Topics", "Judge", "County", "Posted"]
+        )
+        self.matched_table.itemSelectionChanged.connect(self._on_select)
         right_layout.addWidget(self.matched_table, 1)
-        hint = QLabel("Select a case to view details")
-        hint.setObjectName("HintBanner")
-        right_layout.addWidget(hint)
+
+        self.hint = QLabel("Select a case to view full caption and opinion PDF URL.")
+        self.hint.setObjectName("HintBanner")
+        self.hint.setWordWrap(True)
+        self.hint.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        right_layout.addWidget(self.hint)
 
         splitter.addWidget(left)
         splitter.addWidget(right)
-        splitter.setSizes([380, 620])
+        splitter.setSizes([430, 670])
         root.addWidget(splitter)
 
-    def _open_url(self, url: str) -> None:
-        from PySide6.QtCore import QUrl
-        from PySide6.QtGui import QDesktopServices
+    def _build_table(self, headers: list[str]) -> QTableWidget:
+        table = QTableWidget(0, len(headers))
+        table.setHorizontalHeaderLabels(headers)
+        table.setAlternatingRowColors(True)
+        table.setShowGrid(False)
+        table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        table.verticalHeader().setVisible(False)
+        table.verticalHeader().setDefaultSectionSize(30)
+        header = table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.Interactive)
+        header.setHighlightSections(False)
+        header.setStretchLastSection(False)
+        if "Case Caption" in headers:
+            header.setSectionResizeMode(
+                headers.index("Case Caption"), QHeaderView.ResizeMode.Stretch
+            )
+        elif len(headers) >= 2:
+            header.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
+        return table
 
-        QDesktopServices.openUrl(QUrl(url))
+    def on_connect(self) -> None:
+        """Called when Connect button is clicked. Loads filter options."""
+        if self._busy:
+            return
+        self._load_filters()
+
+    def _load_filters(self) -> None:
+        self._busy = True
+        self._connect_state = "connecting"
+        self._set_busy(True)
+        self.summary_strip.setText("Loading filters from supremecourt.ohio.gov...")
+        self.progress_label.setText("Scan Progress: connecting (headless Chrome)...")
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self._worker = Oh2ndWorker(mode="filters", headless=True)
+        self._worker.finished_result.connect(self._on_filters)
+        self._worker.failed.connect(self._on_failed)
+        self._worker.start()
+
+    def _on_filters(self, res: Any) -> None:
+        self._busy = False
+        self._set_busy(False)
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+
+        self.source.blockSignals(True)
+        self.year.blockSignals(True)
+        self.county.blockSignals(True)
+
+        self.source.clear()
+        self.year.clear()
+        self.county.clear()
+
+        years = _normalize_options(res.get("year_from", []))
+        counties = _normalize_options(res.get("county", []))
+
+        for o in years:
+            self.year.addItem(o["label"], o["value"])
+
+        counties.sort(key=lambda o: o["label"].lower())
+        for o in counties:
+            self.county.addItem(o["label"], o["value"])
+
+        # Populate source combo
+        source_options = res.get("source", [])
+        for o in source_options:
+            self.source.addItem(o["label"], o["value"])
+
+        # Keep connection state updated so top button flips from "Connecting..." to "Connected"
+        self._connect_state = "connected"
+
+        # Reset dropdown indices to placeholders after filters load
+        self.source.setCurrentIndex(-1)
+        self.year.setCurrentIndex(-1)
+        self.county.setCurrentIndex(-1)
+
+        self.source.blockSignals(False)
+        self.year.blockSignals(False)
+        self.county.blockSignals(False)
+
+        # Notify main window to update connect button state
+        if self.on_state_changed:
+            self.on_state_changed()
+
+        # Connect only loads the dropdowns — rows load when the user clicks Load.
+        self.summary_strip.setText(
+            "Connected — select Sources, Year, and County, then click Load"
+        )
+        self.progress_label.setText("Scan Progress: ready")
+
+    def _scan(self) -> None:
+        if self._busy:
+            return
+        # Nothing to fetch until filters are loaded.
+        if self._connect_state != "connected" or not self.year.count():
+            return
+        if self.source.currentIndex() < 0 or self.year.currentIndex() < 0 or self.county.currentIndex() < 0:
+            self.progress_label.setText("Scan Progress: select Source, Year, and County, then click Load")
+            return
+        self._busy = True
+        self._set_busy(True)
+        self._start_load_spinner()
+        self.summary_strip.setText("Scanning opinions...")
+        self.progress_label.setText("Scan Progress: fetching cases...")
+
+        selected_year = self.year.currentData() or self.year.currentText()
+        cv = self.county.currentData()
+        source = self.source.currentData() or "2"
+
+        self._worker = Oh2ndWorker(
+            mode="cases",
+            source=source,
+            year_from=selected_year,
+            year_to=selected_year,
+            county_value=cv,
+            decided_date=None,
+            headless=True,
+        )
+        self._worker.progress.connect(self._on_load_progress)
+        self._worker.finished_result.connect(self._on_cases)
+        self._worker.failed.connect(self._on_failed)
+        self._worker.start()
+
+    def _stop(self) -> None:
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.requestInterruption()
+            self.progress_label.setText("Scan Progress: stopping...")
+
+    def _on_cases(self, res: Any) -> None:
+        self._busy = False
+        self._set_busy(False)
+        self._stop_load_spinner()
+
+        self._rows = res or []
+        self._populate_docket_preview(self._rows)
+        self._apply_search(self.search_box.text())
+
+        self.summary_strip.setText(f"Retrieved {len(self._rows)} cases")
+        self.progress_label.setText(f"Scan Progress: complete ({len(self._rows)} rows)")
+
+    def _apply_search(self, query: str) -> None:
+        q = query.strip().lower()
+        if not q:
+            self._filtered_rows = list(self._rows)
+        else:
+            self._filtered_rows = [
+                r
+                for r in self._rows
+                if q in r.get("case_no", "").lower()
+                or q in r.get("case_caption", "").lower()
+                or q in r.get("summary", "").lower()
+                or q in r.get("judge", "").lower()
+                or q in r.get("county", "").lower()
+                or q in r.get("posted_date", "").lower()
+            ]
+        self._populate(self.matched_table, self._filtered_rows)
+
+    def _populate_docket_preview(self, rows: list[dict[str, str]]) -> None:
+        self.docket_table.setRowCount(0)
+        for idx, r in enumerate(rows, start=1):
+            row = self.docket_table.rowCount()
+            self.docket_table.insertRow(row)
+
+            num_item = QTableWidgetItem(str(idx))
+            num_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            case_no = r.get("case_no", "")
+            county = r.get("county", "")
+            case_format = _format_case_number(case_no, county)
+
+            self.docket_table.setItem(row, 0, num_item)
+            self.docket_table.setItem(row, 1, QTableWidgetItem(county))
+            self.docket_table.setItem(row, 2, QTableWidgetItem(case_no))
+            self.docket_table.setItem(row, 3, QTableWidgetItem(r.get("case_caption", "")))
+            self.docket_table.setItem(row, 4, QTableWidgetItem(case_format))
+            self.docket_table.setItem(row, 5, QTableWidgetItem(r.get("posted_date", "")))
+
+    def _populate(self, table: QTableWidget, rows: list[dict[str, str]]) -> None:
+        table.setRowCount(0)
+        for r in rows:
+            row = table.rowCount()
+            table.insertRow(row)
+            table.setItem(row, 0, QTableWidgetItem(r.get("case_no", "")))
+            table.setItem(row, 1, QTableWidgetItem(r.get("case_caption", "")))
+            table.setItem(row, 2, QTableWidgetItem(r.get("summary", "")))
+            table.setItem(row, 3, QTableWidgetItem(r.get("judge", "")))
+            table.setItem(row, 4, QTableWidgetItem(r.get("county", "")))
+            table.setItem(row, 5, QTableWidgetItem(r.get("posted_date", "")))
+
+    def _on_select(self) -> None:
+        row = self.matched_table.currentRow()
+        if row < 0 or row >= len(self._filtered_rows):
+            return
+        r = self._filtered_rows[row]
+        self.hint.setText(
+            f"{r.get('case_no', '')}  ·  {r.get('case_caption', '')}  "
+            f"({r.get('county', '')})  —  {r.get('opinion_url', '')}"
+        )
+
+    def _copy_case_no(self) -> None:
+        row = self.matched_table.currentRow()
+        if row < 0 or row >= len(self._filtered_rows):
+            return
+        QApplication.clipboard().setText(self._filtered_rows[row].get("case_no", ""))
+
+    def _open_selected_pdf(self) -> None:
+        row = self.matched_table.currentRow()
+        if row < 0 or row >= len(self._filtered_rows):
+            return
+        url = self._filtered_rows[row].get("opinion_url", "").strip()
+        if url:
+            QDesktopServices.openUrl(QUrl(url))
+
+    def _on_load_progress(self, info: dict[str, Any]) -> None:
+        """Receive live progress updates from Oh2ndWorker."""
+        retrieved = int(info.get("retrieved", 0) or 0)
+        total = info.get("total")
+        self._load_retrieved_rows = retrieved
+        if total is not None and int(total) >= retrieved:
+            self._load_total_rows = int(total)
+            self._load_remaining_rows = int(total) - retrieved
+        else:
+            self._load_total_rows = None
+            self._load_remaining_rows = None
+
+    def _start_load_spinner(self) -> None:
+        """Start a fixed-size animated spinner + in-button progress fill."""
+        if self._load_spinner_timer.isActive():
+            return
+        self._load_spinner_start_time = time.monotonic()
+        self._load_spinner_idx = 0
+        self._load_remaining_rows = None
+        self._load_retrieved_rows = 0
+        self._load_total_rows = None
+        self.load_btn.setFixedSize(72, 34)
+        self.load_btn.setEnabled(False)  # Prevent double-clicks while fetching
+        self._update_load_spinner()
+        self._load_spinner_timer.start(100)
+
+    def _stop_load_spinner(self) -> None:
+        """Flash a clean completion state inside the button, then restore 'Load'."""
+        if self._load_spinner_timer.isActive():
+            self._load_spinner_timer.stop()
+        self._load_spinner_start_time = None
+        self._load_remaining_rows = 0
+        self.load_btn.setText("✓ Done")
+        self.load_btn.setStyleSheet(
+            "QPushButton { background-color: #10b981; color: #052e16; "
+            "border: 1px solid #6ee7b7; border-radius: 6px; padding: 0px; "
+            "font-weight: 700; font-size: 12px; }"
+        )
+        self.load_btn.setToolTip(f"Loaded {self._load_retrieved_rows} rows")
+        QTimer.singleShot(700, self._reset_load_button)
+
+    def _reset_load_button(self) -> None:
+        self.load_btn.setEnabled(True)
+        self.load_btn.setText("Load")
+        self.load_btn.setStyleSheet("")
+        self.load_btn.setToolTip("Load cases for selected Source, Year, and County")
+
+    def _update_load_spinner(self) -> None:
+        """Animate spinner, in-button progress bar fill, and live counts inside 72x34."""
+        if self._load_spinner_start_time is None:
+            return
+        elapsed = time.monotonic() - self._load_spinner_start_time
+        char = self._load_spinner_chars[self._load_spinner_idx]
+        self._load_spinner_idx = (self._load_spinner_idx + 1) % len(self._load_spinner_chars)
+
+        if self._load_total_rows and self._load_total_rows > 0:
+            ratio = min(1.0, max(0.0, self._load_retrieved_rows / self._load_total_rows))
+            stop = min(0.99, max(0.01, ratio))
+            self.load_btn.setText(f"{char} {self._load_remaining_rows}")
+            self.load_btn.setToolTip(
+                f"{self._load_retrieved_rows}/{self._load_total_rows} retrieved · "
+                f"{self._load_remaining_rows} left · {elapsed:.1f}s elapsed"
+            )
+            # In-button left-to-right progress fill
+            self.load_btn.setStyleSheet(
+                f"QPushButton {{ "
+                f"background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
+                f"stop:0 #10b981, stop:{stop:.2f} #10b981, "
+                f"stop:{min(1.0, stop + 0.01):.2f} #0f172a, stop:1 #0f172a); "
+                f"color: #f8fafc; border: 1px solid #34d399; border-radius: 6px; "
+                f"padding: 0px; font-weight: 600; font-size: 12px; }}"
+            )
+        elif self._load_retrieved_rows > 0:
+            self.load_btn.setText(f"{char} {self._load_retrieved_rows}")
+            self.load_btn.setToolTip(
+                f"{self._load_retrieved_rows} rows retrieved · {elapsed:.1f}s elapsed"
+            )
+            pulse_on = (self._load_spinner_idx // 4) % 2 == 0
+            border = "#6ee7b7" if pulse_on else "#34d399"
+            bg = "#047857" if pulse_on else "#065f46"
+            self.load_btn.setStyleSheet(
+                f"QPushButton {{ background-color: {bg}; color: #ecfdf5; "
+                f"border: 1px solid {border}; border-radius: 6px; "
+                f"padding: 0px; font-weight: 600; font-size: 12px; }}"
+            )
+        else:
+            # Connecting / waiting for first page — clean spinner + pulsing glow
+            self.load_btn.setText(f"{char}")
+            self.load_btn.setToolTip(f"Fetching from supremecourt.ohio.gov... · {elapsed:.1f}s elapsed")
+            pulse_on = (self._load_spinner_idx // 5) % 2 == 0
+            border = "#6ee7b7" if pulse_on else "#10b981"
+            bg = "#065f46" if pulse_on else "#0f2e24"
+            self.load_btn.setStyleSheet(
+                f"QPushButton {{ background-color: {bg}; color: #d1fae5; "
+                f"border: 1px solid {border}; border-radius: 6px; "
+                f"padding: 0px; font-weight: 600; font-size: 13px; }}"
+            )
+
+    def _on_failed(self, msg: str) -> None:
+        self._busy = False
+        self._set_busy(False)
+        if self._load_spinner_timer.isActive():
+            self._load_spinner_timer.stop()
+        self._load_spinner_start_time = None
+        self.load_btn.setText("! Retry")
+        self.load_btn.setStyleSheet(
+            "QPushButton { background-color: rgba(239, 68, 68, 0.22); color: #fecaca; "
+            "border: 1px solid rgba(239, 68, 68, 0.65); border-radius: 6px; "
+            "padding: 0px; font-weight: 600; font-size: 11px; }"
+        )
+        self.load_btn.setToolTip(f"Load failed: {msg}")
+        QTimer.singleShot(1200, self._reset_load_button)
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.progress_label.setText(f"Scan Progress: error — {msg}")
+        if self.on_status is not None:
+            self.on_status(msg)
+        self._connect_state = "failed"
+        if self.on_state_changed is not None:
+            self.on_state_changed()
+
+    def _set_busy(self, busy: bool) -> None:
+        self.scan_btn.setEnabled(not busy)
+        self.rescan_btn.setEnabled(not busy)
+        self.stop_btn.setEnabled(busy)
 
     def is_busy(self) -> bool:
         return self._busy
+
+    def connection_state(self) -> str:
+        """Current connection state: idle | connecting | connected | failed."""
+        return self._connect_state
 
     def update_config(self, new_config: dict[str, Any]) -> None:
         self.config = new_config

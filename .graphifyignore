@@ -1,0 +1,7 @@
+BPMCourtAutoScan_Data/
+.chrome_nyscef_profile/
+chrome_profile/
+browser_profile/
+dist/
+build/
+bin/
