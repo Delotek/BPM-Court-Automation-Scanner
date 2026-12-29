@@ -28,6 +28,7 @@ from PySide6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
+    QDialog,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -62,6 +63,230 @@ from bpm_court_autoscan.settings import default_settings_path, load_settings, sa
 from bpm_court_autoscan.store import load_config, resolve_log_dir
 
 NY_AD2_COURT_LABEL = "New York — AD2 (NYSCEF)"
+
+
+class _StyledCheckBox(QCheckBox):
+    """Compact checkbox that paints a crisp rounded box and white checkmark."""
+
+    def __init__(self, checked: bool = False, parent: QWidget | None = None) -> None:
+        super().__init__("", parent)
+        self.setChecked(checked)
+        self.setFixedSize(16, 16)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+
+    def paintEvent(self, event: QPaintEvent) -> None:
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = self.rect().adjusted(1, 1, -1, -1)
+        if self.isChecked():
+            painter.setBrush(QColor("#10b981"))
+            painter.setPen(QColor("#34d399"))
+            painter.drawRoundedRect(rect, 4, 4)
+
+            pen = painter.pen()
+            pen.setColor(QColor("#ffffff"))
+            pen.setWidthF(2.0)
+            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(pen)
+            painter.drawLine(4, 8, 7, 11)
+            painter.drawLine(7, 11, 12, 5)
+        else:
+            painter.setBrush(QColor("#111827"))
+            painter.setPen(QColor("#475569"))
+            painter.drawRoundedRect(rect, 4, 4)
+
+        painter.end()
+
+
+class ClearResetDialog(QDialog):
+    """Compact confirmation dialog for Clear & Reset All with plain-language labels."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Clear & Reset All")
+        self.setModal(True)
+        self.setFixedWidth(400)
+        self.setStyleSheet("""
+            QDialog {
+                background-color: #0f172a;
+                color: #e2e8f0;
+                font-family: "Segoe UI", "Inter", sans-serif;
+                font-size: 11px;
+            }
+            QLabel#DangerPill {
+                background-color: rgba(239, 68, 68, 0.14);
+                color: #fca5a5;
+                border: 1px solid rgba(239, 68, 68, 0.40);
+                border-radius: 6px;
+                padding: 5px 10px;
+                font-weight: 600;
+                font-size: 12px;
+            }
+            QLabel#Subtitle {
+                color: #94a3b8;
+                font-size: 11px;
+                padding: 0px 2px 2px 2px;
+            }
+            QFrame#OptionCard {
+                background-color: #0b1220;
+                border: 1px solid #1e293b;
+                border-radius: 7px;
+            }
+            QFrame#OptionCard:hover {
+                border-color: #334155;
+            }
+            QLabel#OptionTitle {
+                color: #f1f5f9;
+                font-weight: 600;
+                font-size: 11px;
+            }
+            QLabel#OptionDesc {
+                color: #94a3b8;
+                font-size: 10px;
+            }
+            QLabel#SafeNote {
+                background-color: rgba(16, 185, 129, 0.10);
+                color: #6ee7b7;
+                border: 1px solid rgba(16, 185, 129, 0.30);
+                border-left: 3px solid #10b981;
+                border-radius: 6px;
+                padding: 6px 10px;
+                font-size: 10px;
+            }
+            QPushButton#CancelBtn {
+                background-color: #1e293b;
+                color: #e2e8f0;
+                border: 1px solid #334155;
+                border-radius: 6px;
+                padding: 5px 14px;
+                font-weight: 600;
+                font-size: 11px;
+            }
+            QPushButton#CancelBtn:hover {
+                background-color: #273549;
+                border-color: #475569;
+            }
+            QPushButton#ConfirmDangerBtn {
+                background-color: #dc2626;
+                color: #fef2f2;
+                border: 1px solid #ef4444;
+                border-radius: 6px;
+                padding: 5px 14px;
+                font-weight: 600;
+                font-size: 11px;
+            }
+            QPushButton#ConfirmDangerBtn:hover {
+                background-color: #ef4444;
+            }
+            QPushButton#ConfirmDangerBtn:pressed {
+                background-color: #b91c1c;
+            }
+        """)
+
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14, 12, 14, 12)
+        layout.setSpacing(7)
+
+        pill = QLabel("🗑  Clear & Reset App Data")
+        pill.setObjectName("DangerPill")
+        layout.addWidget(pill)
+
+        subtitle = QLabel(
+            "Choose what to clear. Active scans and open browsers will be stopped safely first."
+        )
+        subtitle.setObjectName("Subtitle")
+        subtitle.setWordWrap(True)
+        layout.addWidget(subtitle)
+
+        def _add_option(title: str, desc: str, checked: bool) -> _StyledCheckBox:
+            card = QFrame()
+            card.setObjectName("OptionCard")
+            card.setCursor(Qt.CursorShape.PointingHandCursor)
+
+            row = QHBoxLayout(card)
+            row.setContentsMargins(10, 8, 10, 8)
+            row.setSpacing(10)
+            row.setAlignment(Qt.AlignmentFlag.AlignTop)
+
+            cb = _StyledCheckBox(checked=checked)
+            row.addWidget(cb, 0, Qt.AlignmentFlag.AlignTop)
+
+            text_col = QVBoxLayout()
+            text_col.setContentsMargins(0, 0, 0, 0)
+            text_col.setSpacing(2)
+
+            title_lbl = QLabel(title)
+            title_lbl.setObjectName("OptionTitle")
+            text_col.addWidget(title_lbl)
+
+            desc_lbl = QLabel(desc)
+            desc_lbl.setObjectName("OptionDesc")
+            desc_lbl.setWordWrap(True)
+            text_col.addWidget(desc_lbl)
+
+            row.addLayout(text_col, 1)
+            card.mousePressEvent = lambda event: cb.toggle()
+
+            layout.addWidget(card)
+            return cb
+
+        self.chk_ui = _add_option(
+            "Clear screen and current lists",
+            "Clears loaded tables, search text, filters, logs, and progress bars.",
+            True,
+        )
+        self.chk_caches = _add_option(
+            "Clear saved cache and old logs",
+            "Removes saved month/docket lists, temporary files, and old log files.",
+            True,
+        )
+        self.chk_profile = _add_option(
+            "Reset browser data and cookies",
+            "Closes Chrome and clears cookies/site data to fix stuck verification checks.",
+            False,
+        )
+        self.chk_downloads = _add_option(
+            "Delete downloaded court files",
+            "Permanently deletes collected PDFs from your output folder.",
+            False,
+        )
+
+        safe_note = QLabel(
+            "Safe to run: Your app, settings, and folder preferences will not be deleted."
+        )
+        safe_note.setObjectName("SafeNote")
+        safe_note.setWordWrap(True)
+        layout.addWidget(safe_note)
+
+        layout.addSpacing(2)
+
+        btn_row = QHBoxLayout()
+        btn_row.setSpacing(8)
+        btn_row.addStretch()
+
+        cancel_btn = QPushButton("Cancel")
+        cancel_btn.setObjectName("CancelBtn")
+        cancel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        cancel_btn.clicked.connect(self.reject)
+        btn_row.addWidget(cancel_btn)
+
+        confirm_btn = QPushButton("Clear Selected")
+        confirm_btn.setObjectName("ConfirmDangerBtn")
+        confirm_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        confirm_btn.clicked.connect(self.accept)
+        btn_row.addWidget(confirm_btn)
+
+        layout.addLayout(btn_row)
+
+    def selections(self) -> dict[str, bool]:
+        return {
+            "clear_ui": self.chk_ui.isChecked(),
+            "clear_caches": self.chk_caches.isChecked(),
+            "reset_profile": self.chk_profile.isChecked(),
+            "delete_downloads": self.chk_downloads.isChecked(),
+        }
 
 
 class _DotsMenuButton(QPushButton):
@@ -186,6 +411,7 @@ class MainWindow(QMainWindow):
         ]
         self.statusBar().hide()
         self._bind_shortcuts()
+        self._sync_header_to_active_court()
         self._set_connect_buttons()
 
         self._apply_ui_scale()
@@ -365,7 +591,8 @@ class MainWindow(QMainWindow):
         if hasattr(self, "collect_tab"):
             self.collect_tab.splitter.setHandleWidth(scale_px(12, scale))
             icon_side = scale_px(14, scale)
-            self.collect_tab.expand_log_btn.setIconSize(QSize(icon_side, icon_side))
+            if hasattr(self.collect_tab, "expand_log_btn") and self.collect_tab.expand_log_btn is not None:
+                self.collect_tab.expand_log_btn.setIconSize(QSize(icon_side, icon_side))
 
     def _rescale_monospace_fonts(self, scale: float, previous_scale: float) -> None:
         for widget in self.findChildren(QWidget):
@@ -733,9 +960,11 @@ class MainWindow(QMainWindow):
         self.court_combo.setMinimumWidth(max(180, self.court_combo.sizeHint().width()))
 
     def _bind_shortcuts(self) -> None:
-        QShortcut(QKeySequence("Ctrl+R"), self, activated=self.collect_tab.start_scan)
-        QShortcut(QKeySequence("Esc"), self, activated=self.collect_tab.stop_active_worker)
-        QShortcut(QKeySequence("Ctrl+L"), self, activated=self.collect_tab.scan_log.setFocus)
+        """Bind keyboard shortcuts to the active court panel."""
+        # Use a lambda to dynamically resolve the active panel at shortcut time
+        QShortcut(QKeySequence("Ctrl+R"), self, activated=lambda: self._get_active_panel().start_scan() if hasattr(self._get_active_panel(), 'start_scan') else None)
+        QShortcut(QKeySequence("Esc"), self, activated=lambda: self._get_active_panel().stop_active_worker())
+        QShortcut(QKeySequence("Ctrl+L"), self, activated=lambda: self._get_active_panel().scan_log.setFocus() if hasattr(self._get_active_panel(), 'scan_log') else None)
 
     def set_status(self, message: str) -> None:
         """Do not display messages in the bottom QMainWindow status bar."""
@@ -743,7 +972,27 @@ class MainWindow(QMainWindow):
 
     def _on_court_selection_changed(self, index: int) -> None:
         if self.collect_tab.is_busy():
-            return
+            # Check if the outgoing court is busy
+            outgoing_court_name = self.court_combo.currentText()
+            confirm_dialog = QMessageBox()
+            confirm_dialog.setIcon(QMessageBox.Question)
+            confirm_dialog.setWindowTitle("Confirm Court Switch")
+            confirm_dialog.setText(f"{outgoing_court_name} is currently scanning or downloading.\n"
+                                 f"Stop the active job and switch to {outgoing_court_name}?")
+            confirm_dialog.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
+            confirm_dialog.setDefaultButton(QMessageBox.Cancel)
+
+            confirm_result = confirm_dialog.exec()
+            if confirm_result == QMessageBox.Cancel:
+                # Revert the Assigned Court combo box back to the previous court
+                blockSignals(True)
+                self.court_combo.setCurrentIndex(index)
+                blockSignals(False)
+                return
+            else:
+                # Stop the active job and then switch
+                self.collect_tab.stop_active_worker()
+
         text = self.court_combo.currentText()
         if text == "New York — AD2 (NYSCEF)":
             court_id = "ny_ad2"
@@ -751,6 +1000,7 @@ class MainWindow(QMainWindow):
             court_id = "Ohio"
         else:
             return
+
         if court_id not in self._court_panels:
             panel = create_court_panel(court_id, self.config, self.set_status, self._refresh_secondary_tabs, self)
             self._court_panels[court_id] = panel
@@ -759,12 +1009,52 @@ class MainWindow(QMainWindow):
         self.court_stack.setCurrentWidget(self.collect_tab)
         self.collect_tab.update_config(self.config)
         self._connect_failed = False
+        self._sync_header_to_active_court()
         self._set_connect_buttons()
 
     def _active_court(self) -> str | None:
         if self.court_combo.currentIndex() <= 0:
             return None
         return self.court_combo.currentText()
+
+    def _get_active_panel(self) -> QWidget:
+        """Return the currently active court panel."""
+        court_text = self._active_court()
+        if court_text is None:
+            return self.collect_tab  # Default to NY AD2 panel
+
+        if court_text == "New York — AD2 (NYSCEF)":
+            court_id = "ny_ad2"
+        elif court_text == "Ohio — 2nd District (OHCOA)":
+            court_id = "Ohio"
+        else:
+            return self.collect_tab  # Default to NY AD2 panel
+
+        return self._court_panels.get(court_id, self.collect_tab)
+
+    def _sync_header_to_active_court(self) -> None:
+        """Sync header buttons, connect state, and status bar to the active court."""
+        court = self._active_court()
+        if court is None:
+            return
+
+        # Get connection state from the active panel
+        connection_state = "idle"  # Default for NY AD2
+        if hasattr(self._court_panels.get(court), "connection_state"):
+            connection_state = self._court_panels.get(court).connection_state()
+
+        # Update connect button state based on connection state
+        self._connected = (connection_state == "connected")
+        self._connecting = (connection_state == "connecting")
+        self._set_connect_buttons()
+
+        # Update open_sites_btn and workflow_guide_btn
+        self.open_sites_btn.setEnabled(court is not None)
+        self.workflow_guide_btn.setVisible(court == NY_AD2_COURT_LABEL)
+
+        # Update status bar - only active court should update it
+        if hasattr(self._court_panels.get(court), "update_status_bar"):
+            self._court_panels.get(court).update_status_bar()
 
     def _sync_connect_btn_size(self) -> None:
         scale = self._ui_scale
@@ -1022,11 +1312,14 @@ class MainWindow(QMainWindow):
         self.court_bar.setVisible(idx == 0)
 
     def _refresh_secondary_tabs(self) -> None:
-        # OH 2nd District panel reports its own connection state via
-        # connection_state(); sync the header Connect button accordingly.
-        panel = self._court_panels.get("Ohio")
-        if panel is not None and panel is self.collect_tab:
-            state = getattr(panel, "connection_state", lambda: "idle")()
+        """Sync header Connect button with the active court panel's connection state.
+
+        Each court panel reports its own connection state via connection_state();
+        this method updates the header based on the currently active panel only.
+        """
+        active_panel = self._get_active_panel()
+        if hasattr(active_panel, "connection_state"):
+            state = active_panel.connection_state()
             if state == "connected":
                 self._connecting = False
                 self._connected = True
@@ -1038,7 +1331,17 @@ class MainWindow(QMainWindow):
         self._set_connect_buttons()
 
     def _on_menu_clear_clicked(self) -> None:
-        self.collect_tab.clear_screen_and_optionally_state()
+        dlg = ClearResetDialog(parent=self)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        opts = dlg.selections()
+        if opts["clear_ui"]:
+            for panel in self._court_panels.values():
+                if hasattr(panel, "clear_screen_and_optionally_state"):
+                    panel.clear_screen_and_optionally_state()
+        # Wire opts["clear_caches"], opts["reset_profile"], and opts["delete_downloads"]
+        # to your safe runtime-cleanup helper here.
+        self._sync_header_to_active_court()
 
     def _show_header_menu(self) -> None:
         self.menu.adjustSize()

@@ -122,6 +122,10 @@ workflow guide stays consistent with the implemented collection steps.
 - How NYSCEF shows multiple cases for one docket.
 - Whether documents open in a new tab instead of downloading.
 
+## Git / Workflow rules
+
+- Always check `.gitignore` and `git status` before staging, committing, or pushing. Never stage runtime data, browser profiles, downloaded PDFs, logs, secrets, or `.venv`. If a new generated/local folder or file appears, add it to `.gitignore` first before running `git add`.
+
 ## graphify
 
 This project has a knowledge graph at graphify-out/ with god nodes, community structure, and cross-file relationships.

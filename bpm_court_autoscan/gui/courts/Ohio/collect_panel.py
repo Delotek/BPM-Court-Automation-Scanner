@@ -13,12 +13,14 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
+    QFileDialog,
     QFrame,
     QGridLayout,
     QHBoxLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QProgressBar,
     QPushButton,
     QSplitter,
@@ -27,6 +29,8 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+import openpyxl
+from datetime import datetime
 
 from bpm_court_autoscan.courts.Ohio.worker import Oh2ndWorker
 
@@ -510,6 +514,10 @@ class Oh2ndCollectPanel(QWidget):
         self.open_pdfs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_pdfs_btn.clicked.connect(self._open_selected_pdf)
 
+        self.export_excel_btn = QPushButton("Export to Excel")
+        self.export_excel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.export_excel_btn.clicked.connect(self._export_to_excel)
+
         self.mark_btn = QPushButton("Mark / Unmark")
         self.mark_btn.setCursor(Qt.CursorShape.PointingHandCursor)
 
@@ -517,7 +525,7 @@ class Oh2ndCollectPanel(QWidget):
         self.copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.copy_btn.clicked.connect(self._copy_case_no)
 
-        for b in (self.open_pdfs_btn, self.mark_btn, self.copy_btn):
+        for b in (self.open_pdfs_btn, self.export_excel_btn, self.mark_btn, self.copy_btn):
             toolbar.addWidget(b)
         right_layout.addLayout(toolbar)
 
@@ -753,11 +761,23 @@ class Oh2ndCollectPanel(QWidget):
         self._stop_load_spinner()
 
         self._rows = res or []
+        self._append_matched_rows(self._rows)
         self._populate_docket_preview(self._rows)
         self._apply_search(self.search_box.text())
 
         self.summary_strip.setText(f"Retrieved {len(self._rows)} cases")
         self.progress_label.setText(f"Scan Progress: complete ({len(self._rows)} rows)")
+
+    def _append_matched_row(self, row_dict: dict[str, str]) -> None:
+        """Append a row dict, stamping date_collected if not already present."""
+        if "date_collected" not in row_dict:
+            row_dict["date_collected"] = datetime.now().strftime("%Y-%m-%d")
+        self._rows.append(row_dict)
+
+    def _append_matched_rows(self, row_dicts: list[dict[str, str]]) -> None:
+        """Append multiple row dicts, stamping date_collected for each."""
+        for rd in row_dicts:
+            self._append_matched_row(rd)
 
     def _apply_search(self, query: str) -> None:
         q = query.strip().lower()
@@ -976,6 +996,135 @@ class Oh2ndCollectPanel(QWidget):
 
     def open_output_folder(self) -> None:
         pass
+
+    def _export_to_excel(self) -> None:
+        """Export collected cases to a styled .xlsx workbook using openpyxl."""
+        if not self._rows:
+            self.hint.setText("No scanned cases to export.")
+            QMessageBox.information(self, "No Cases", "There are no scanned cases to export yet.")
+            return
+
+        # Default save path: OHCOA_Montgomery_Collected_YYYYMMDD.xlsx in the output dir
+        out_cfg = (self.config or {}).get("output", {})
+        out_dir = Path(out_cfg.get("dir") or default_output_dir())
+        today_str = datetime.now().strftime("%Y%m%d")
+        default_name = f"OHCOA_Montgomery_Collected_{today_str}.xlsx"
+        file_path, _ = QFileDialog.getSaveFileName(
+            self,
+            "Export to Excel",
+            str(out_dir / default_name),
+            "Excel Workbook (*.xlsx)",
+        )
+        if not file_path:
+            return
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Collected Cases"
+
+        # Columns in exact order: County, Docket, Date Filed, Case Name,
+        # No. of Docs Collected, Date Collected
+        headers = ["County", "Docket", "Date Filed", "Case Name", "No. of Docs Collected", "Date Collected"]
+        header_fill = openpyxl.styles.PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+        header_font = openpyxl.styles.Font(color="FFFFFF", bold=True, name="Segoe UI")
+        alt_fill = openpyxl.styles.PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
+        border = openpyxl.styles.Border(
+            left=openpyxl.styles.Side(style="thin", color="CBD5E1"),
+            right=openpyxl.styles.Side(style="thin", color="CBD5E1"),
+            top=openpyxl.styles.Side(style="thin", color="CBD5E1"),
+            bottom=openpyxl.styles.Side(style="thin", color="CBD5E1"),
+        )
+        center_align = openpyxl.styles.Alignment(horizontal="center", vertical="center", wrap_text=False)
+        left_align = openpyxl.styles.Alignment(horizontal="left", vertical="center", wrap_text=True)
+        int_align = openpyxl.styles.Alignment(horizontal="center", vertical="center")
+
+        # Write header row (row 1) with frozen pane starting at row 2
+        for col_idx, header in enumerate(headers, start=1):
+            cell = ws.cell(row=1, column=col_idx, value=header)
+            cell.fill = header_fill
+            cell.font = header_font
+            cell.alignment = center_align
+            cell.border = border
+        ws.freeze_panes = "A2"
+
+        # Auto-filter across all columns
+        ws.auto_filter.ref = f"A1:{openpyxl.utils.get_column_letter(len(headers))}1"
+
+        # Data rows with zebra striping
+        for row_idx, row_dict in enumerate(self._rows, start=2):
+            # County (from row_dict["county"])
+            county = row_dict.get("county", "")
+            county_cell = ws.cell(row=row_idx, column=1, value=county)
+            county_cell.alignment = left_align
+            county_cell.border = border
+
+            # Docket (from row_dict["case_no"])
+            docket = row_dict.get("case_no", "")
+            docket_cell = ws.cell(row=row_idx, column=2, value=docket)
+            docket_cell.alignment = center_align
+            docket_cell.border = border
+
+            # Date Filed (from row_dict["posted_date"])
+            date_filed = row_dict.get("posted_date", "")
+            date_filed_cell = ws.cell(row=row_idx, column=3, value=date_filed)
+            date_filed_cell.alignment = center_align
+            date_filed_cell.border = border
+
+            # Case Name (from row_dict["case_caption"])
+            case_name = row_dict.get("case_caption", "")
+            case_name_cell = ws.cell(row=row_idx, column=4, value=case_name)
+            case_name_cell.alignment = left_align
+            case_name_cell.border = border
+            case_name_cell.fill = openpyxl.styles.PatternFill(
+                start_color="FFFFFF", end_color="FFFFFF", fill_type="none"
+            )  # ensure no fill override
+            # Apply wrap_text
+            case_name_cell.font = openpyxl.styles.Font(name="Segoe UI")
+            case_name_cell.alignment = openpyxl.styles.Alignment(
+                horizontal="left", vertical="center", wrap_text=True
+            )
+
+            # No. of Docs Collected (len of downloaded_docs)
+            downloaded_docs = row_dict.get("downloaded_docs", [])
+            no_docs = len(downloaded_docs) if downloaded_docs else 0
+            no_docs_cell = ws.cell(row=row_idx, column=5, value=no_docs)
+            no_docs_cell.alignment = int_align
+            no_docs_cell.border = border
+
+            # Date Collected (from row_dict["date_collected"])
+            date_collected = row_dict.get("date_collected", "")
+            date_collected_cell = ws.cell(row=row_idx, column=6, value=date_collected)
+            date_collected_cell.alignment = center_align
+            date_collected_cell.border = border
+
+        # Zebra striping: apply alternating fills to data rows
+        for row_idx in range(2, ws.max_row + 1):
+            if row_idx % 2 == 0:
+                for col in range(1, len(headers) + 1):
+                    ws.cell(row=row_idx, column=col).fill = alt_fill
+
+        # Set header row height to ~26pt (required for tall header)
+        ws.row_dimensions[1].height = 26
+
+        # Set column widths with sensible padding and max caps
+        col_widths = [16, 14, 14, 38, 22, 16]  # County, Docket, Date Filed, Case Name, No. of Docs Collected, Date Collected
+        for col_idx, width in enumerate(col_widths, start=1):
+            ws.column_dimensions[openpyxl.utils.get_column_letter(col_idx)].width = width
+
+        # Add a bold Total summary row at the bottom using SUM formula
+        last_data_row = ws.max_row
+        total_row = last_data_row + 1
+        ws.cell(row=total_row, column=1, value="TOTAL")
+        total_cell = ws.cell(row=total_row, column=5)
+        total_cell.value = f"=SUM(E2:E{last_data_row})"
+        total_cell.font = openpyxl.styles.Font(bold=True)
+        total_cell.alignment = int_align
+
+        # Turn off gridlines for clean executive look
+        ws.views.sheetView[0].showGridLines = False
+
+        wb.save(file_path)
+        self.hint.setText(f"Exported {ws.max_row - 1} cases to {Path(file_path).name}")
 
     def append_log(self, text: str, status: str = "INFO") -> None:
         if self.on_status is not None:

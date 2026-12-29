@@ -71,19 +71,19 @@ _LOG_LEVEL_COLORS = {
     "OK": "#34d399",
     "SUCCESS": "#34d399",
     "WARNING": "#fbbf24",
-    "ERROR": "#f87171",
+    "ERROR": "#fca5a5",
 }
 
 _STATUS_BADGE_STYLES: dict[str, tuple[str, str, str, str]] = {
     # category: (display_text, text_color, bg_rgba, border_color)
-    "INCLUDED": ("INCLUDED", "#34d399", "rgba(16, 185, 129, 0.14)", "#065f46"),
-    "EXCLUDED": ("EXCLUDED", "#f87171", "rgba(239, 68, 68, 0.14)", "#7f1d1d"),
+    "INCLUDED": ("INCLUDED", "#34d399", "rgba(16, 185, 129, 0.12)", "rgba(16, 185, 129, 0.35)"),
+    "EXCLUDED": ("EXCLUDED", "#fca5a5", "rgba(239, 68, 68, 0.16)", "rgba(239, 68, 68, 0.55)"),
     "NEEDS_REVIEW": ("NEEDS REVIEW", "#fbbf24", "rgba(245, 158, 11, 0.14)", "#78350f"),
 }
 
 
 class _MetricCard(QFrame):
-    """Compact summary KPI card styled to match the CollectTab dark slate palette."""
+    """Compact summary KPI card styled to match the Ohio slate & emerald palette."""
 
     def __init__(
         self,
@@ -140,8 +140,8 @@ class _MetricCard(QFrame):
         layout.addWidget(self.sub_lbl)
 
     def _apply_style(self) -> None:
-        border = "#10b981" if self._active else "#2e3848"
-        bg = "#182230" if self._active else "#151b26"
+        border = "#10b981" if self._active else "#1e293b"
+        bg = "#0f172a" if self._active else "#0b1220"
         self.setStyleSheet(
             f"QFrame {{"
             f"  background-color: {bg};"
@@ -149,8 +149,8 @@ class _MetricCard(QFrame):
             f"  border-radius: 8px;"
             f"}}"
             "QFrame:hover {"
-            "  background-color: #1e2838;"
-            "  border-color: #3d4b61;"
+            "  background-color: #172033;"
+            "  border-color: #334155;"
             "}"
         )
 
@@ -196,7 +196,7 @@ class _StatusBadgeCell(QWidget):
 
 
 class _DeveloperProcessorLogDialog(QDialog):
-    """Popup dialog matching the Developer Scan Log appearance."""
+    """Popup dialog matching the Ohio slate & emerald palette."""
 
     def __init__(self, log_widget: QPlainTextEdit, parent: QWidget | None = None) -> None:
         super().__init__(parent)
@@ -204,7 +204,7 @@ class _DeveloperProcessorLogDialog(QDialog):
         self.resize(780, 480)
         self.setStyleSheet(
             "QDialog {"
-            "  background-color: #141a23;"
+            "  background-color: #0f172a;"
             "  color: #e2e8f0;"
             "}"
         )
@@ -216,12 +216,12 @@ class _DeveloperProcessorLogDialog(QDialog):
         self.log_view = log_widget
         self.log_view.setStyleSheet(
             "QPlainTextEdit {"
-            "  background-color: #0b0f17;"
-            "  border: 1px solid #2e3848;"
+            "  background-color: #0b1220;"
+            "  border: 1px solid #1e293b;"
             "  border-radius: 6px;"
             "  color: #34d399;"
             "  padding: 10px;"
-            "  selection-background-color: #1e3a5f;"
+            "  selection-background-color: #065f46;"
             "}"
         )
         layout.addWidget(self.log_view, 1)
@@ -231,17 +231,17 @@ class _DeveloperProcessorLogDialog(QDialog):
 
         btn_style = (
             "QPushButton {"
-            "  background-color: #212936;"
-            "  border: 1px solid #2e3848;"
+            "  background-color: #1e293b;"
+            "  border: 1px solid #334155;"
             "  border-radius: 6px;"
             "  color: #e2e8f0;"
             "  font-size: 12px;"
-            "  font-weight: 500;"
+            "  font-weight: 600;"
             "  padding: 6px 14px;"
             "}"
             "QPushButton:hover {"
-            "  background-color: #283242;"
-            "  border-color: #3d4b61;"
+            "  background-color: #273549;"
+            "  border-color: #475569;"
             "  color: #f8fafc;"
             "}"
         )
@@ -437,8 +437,8 @@ class AutoProcessTab(QWidget):
         self.cdp_port_edit.setToolTip("Default Chrome DevTools Protocol (CDP) port (read-only)")
         self.cdp_port_edit.setStyleSheet(
             "QLineEdit {"
-            "  background-color: #1a212e;"
-            "  border: 1px solid #2e3848;"
+            "  background-color: #111827;"
+            "  border: 1px solid #334155;"
             "  border-radius: 6px;"
             "  color: #94a3b8;"
             "  font-size: 11px;"
@@ -681,16 +681,17 @@ class AutoProcessTab(QWidget):
             "QPushButton#PrimaryButton:hover {"
             "  background-color: #34d399;"
             "  border-color: #6ee7b7;"
-            "  color: #022c22;"
+            "  color: #052e16;"
             "}"
             "QPushButton#PrimaryButton:pressed {"
             "  background-color: #059669;"
             "  border-color: #10b981;"
+            "  color: #ecfdf5;"
             "}"
             "QPushButton#PrimaryButton:disabled {"
-            "  background-color: #1e293b;"
-            "  border-color: #334155;"
-            "  color: #64748b;"
+            "  background-color: #164e3d;"
+            "  border-color: #1f6b53;"
+            "  color: #6ee7b7;"
             "}"
         )
         self.run_btn.clicked.connect(self.run_requested.emit)
@@ -733,8 +734,8 @@ class AutoProcessTab(QWidget):
         self.expand_log_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.expand_log_btn.setStyleSheet(
             "QPushButton {"
-            "  background-color: #212936;"
-            "  border: 1px solid #2e3848;"
+            "  background-color: #1e293b;"
+            "  border: 1px solid #334155;"
             "  border-radius: 6px;"
             "  color: #cbd5e1;"
             "  font-size: 12px;"
@@ -744,8 +745,8 @@ class AutoProcessTab(QWidget):
             "  padding: 0px;"
             "}"
             "QPushButton:hover {"
-            "  background-color: #283242;"
-            "  border-color: #3d4b61;"
+            "  background-color: #273549;"
+            "  border-color: #475569;"
             "  color: #f8fafc;"
             "}"
         )
@@ -760,13 +761,13 @@ class AutoProcessTab(QWidget):
         self.progress_bar.setFixedHeight(8)
         self.progress_bar.setStyleSheet(
             "QProgressBar {"
-            "  background-color: #0b0f17;"
-            "  border: 1px solid #2e3848;"
+            "  background-color: #1e293b;"
+            "  border: none;"
             "  border-radius: 4px;"
             "}"
             "QProgressBar::chunk {"
             "  background-color: #10b981;"
-            "  border-radius: 3px;"
+            "  border-radius: 4px;"
             "}"
         )
         pl.addWidget(self.progress_bar)
@@ -811,25 +812,25 @@ class AutoProcessTab(QWidget):
 
         util_btn_style = (
             "QPushButton {"
-            "  background-color: #212936;"
-            "  border: 1px solid #2e3848;"
+            "  background-color: #1e293b;"
+            "  border: 1px solid #334155;"
             "  border-radius: 6px;"
-            "  color: #cbd5e1;"
+            "  color: #e2e8f0;"
             "  font-size: 11px;"
             "  font-weight: 600;"
             "  padding: 0px 12px;"
             "}"
             "QPushButton:hover {"
-            "  background-color: #283242;"
-            "  border-color: #3d4b61;"
+            "  background-color: #273549;"
+            "  border-color: #475569;"
             "  color: #f8fafc;"
             "}"
         )
 
         green_outline_style = (
             "QPushButton {"
-            "  background-color: rgba(16, 185, 129, 0.10);"
-            "  border: 1px solid #10b981;"
+            "  background-color: rgba(16, 185, 129, 0.12);"
+            "  border: 1px solid rgba(16, 185, 129, 0.35);"
             "  border-radius: 6px;"
             "  color: #34d399;"
             "  font-size: 11px;"
@@ -837,8 +838,8 @@ class AutoProcessTab(QWidget):
             "  padding: 0px 12px;"
             "}"
             "QPushButton:hover {"
-            "  background-color: rgba(16, 185, 129, 0.18);"
-            "  border-color: #34d399;"
+            "  background-color: rgba(16, 185, 129, 0.20);"
+            "  border-color: #10b981;"
             "  color: #6ee7b7;"
             "}"
         )
@@ -881,8 +882,8 @@ class AutoProcessTab(QWidget):
         toolbar_frame = QFrame()
         toolbar_frame.setStyleSheet(
             "QFrame {"
-            "  background-color: #151b26;"
-            "  border: 1px solid #252f3f;"
+            "  background-color: #0b1220;"
+            "  border: 1px solid #1e293b;"
             "  border-radius: 8px;"
             "}"
         )
@@ -946,18 +947,18 @@ class AutoProcessTab(QWidget):
         self.exclude_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.exclude_btn.setStyleSheet(
             "QPushButton#DangerButton {"
-            "  background-color: #2c1820;"
-            "  border: 1px solid #5c2633;"
+            "  background-color: rgba(239, 68, 68, 0.16);"
+            "  border: 1px solid rgba(239, 68, 68, 0.55);"
             "  border-radius: 6px;"
-            "  color: #f87171;"
+            "  color: #fca5a5;"
             "  font-size: 11px;"
             "  font-weight: 600;"
             "  padding: 0px 12px;"
             "}"
             "QPushButton#DangerButton:hover {"
-            "  background-color: #3b1e29;"
-            "  border-color: #7f2d3f;"
-            "  color: #fca5a5;"
+            "  background-color: rgba(239, 68, 68, 0.24);"
+            "  border-color: rgba(239, 68, 68, 0.75);"
+            "  color: #fecaca;"
             "}"
         )
         action_row.addWidget(self.exclude_btn)
@@ -1000,9 +1001,9 @@ class AutoProcessTab(QWidget):
 
         self.results_table.setStyleSheet(
             "QTableWidget {"
-            "  background-color: #121822;"
-            "  alternate-background-color: #161d29;"
-            "  border: 1px solid #2e3848;"
+            "  background-color: #0b1220;"
+            "  alternate-background-color: #0f172a;"
+            "  border: 1px solid #1e293b;"
             "  border-radius: 8px;"
             "  color: #e2e8f0;"
             "  font-size: 12px;"
@@ -1010,44 +1011,44 @@ class AutoProcessTab(QWidget):
             "}"
             "QTableWidget::item {"
             "  padding: 6px 10px;"
-            "  border-bottom: 1px solid #1e2736;"
-            "  border-right: 1px solid #1b2432;"
+            "  border-bottom: 1px solid #1e293b;"
+            "  border-right: 1px solid #172033;"
             "}"
             "QTableWidget::item:selected {"
-            "  background-color: #1e3a5f;"
-            "  color: #f8fafc;"
+            "  background-color: rgba(16, 185, 129, 0.20);"
+            "  color: #ecfdf5;"
             "}"
             "QTableWidget::item:hover {"
-            "  background-color: #1b2638;"
+            "  background-color: #172033;"
             "}"
             "QHeaderView::section:horizontal {"
-            "  background-color: #1a212e;"
+            "  background-color: #172033;"
             "  color: #cbd5e1;"
             "  font-size: 11px;"
             "  font-weight: 700;"
             "  padding: 9px 10px;"
             "  border: none;"
-            "  border-bottom: 1px solid #2e3848;"
-            "  border-right: 1px solid #252f3f;"
+            "  border-bottom: 1px solid #334155;"
+            "  border-right: 1px solid #1e293b;"
             "}"
             "QHeaderView::section:horizontal:last {"
             "  border-right: none;"
             "}"
             "QHeaderView::section:vertical {"
-            "  background-color: #151c27;"
+            "  background-color: #0f172a;"
             "  color: #94a3b8;"
             "  font-size: 11px;"
             "  font-weight: 600;"
             "  padding: 0px 4px;"
             "  border: none;"
-            "  border-bottom: 1px solid #1e2736;"
-            "  border-right: 1px solid #252f3f;"
+            "  border-bottom: 1px solid #1e293b;"
+            "  border-right: 1px solid #1e293b;"
             "}"
             "QTableCornerButton::section {"
-            "  background-color: #1a212e;"
+            "  background-color: #172033;"
             "  border: none;"
-            "  border-bottom: 1px solid #2e3848;"
-            "  border-right: 1px solid #252f3f;"
+            "  border-bottom: 1px solid #334155;"
+            "  border-right: 1px solid #1e293b;"
             "  border-top-left-radius: 7px;"
             "}"
         )
@@ -1083,13 +1084,14 @@ class AutoProcessTab(QWidget):
         self.results_table.itemSelectionChanged.connect(self._update_detail_box)
         layout.addWidget(self.results_table, 1)
 
-        # 5. Selected PDF decision breakdown bar (styled after CollectTab HintBanner)
+        # 5. Selected PDF decision breakdown bar (styled after Ohio HintBanner)
         detail_frame = QFrame()
         detail_frame.setObjectName("HintBanner")
         detail_frame.setStyleSheet(
             "QFrame#HintBanner {"
-            "  background-color: #111927;"
-            "  border: 1px solid #28354a;"
+            "  background-color: #0b1220;"
+            "  border: 1px solid #1e293b;"
+            "  border-left: 3px solid #10b981;"
             "  border-radius: 6px;"
             "}"
         )
@@ -1099,7 +1101,7 @@ class AutoProcessTab(QWidget):
 
         info_icon = QLabel("ⓘ")
         info_icon.setStyleSheet(
-            "color: #93c5fd; font-size: 14px; background: transparent; border: none;"
+            "color: #34d399; font-size: 14px; background: transparent; border: none;"
         )
         info_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         dl.addWidget(info_icon)
@@ -1109,7 +1111,7 @@ class AutoProcessTab(QWidget):
         )
         self.detail_body.setWordWrap(True)
         self.detail_body.setStyleSheet(
-            "color: #e2e8f0; font-size: 11px; background: transparent; border: none;"
+            "color: #cbd5e1; font-size: 11px; background: transparent; border: none;"
         )
         dl.addWidget(self.detail_body, 1)
         layout.addWidget(detail_frame)
@@ -1189,10 +1191,10 @@ class AutoProcessTab(QWidget):
     def _set_step_pill(self, label: QLabel, text: str, state: str) -> None:
         """Style a compact process-step pill: 'disabled' | 'idle' | 'active' | 'done'."""
         styles = {
-            "disabled": ("#64748b", "#141a24", "#242e3d"),
-            "idle":     ("#94a3b8", "#151c27", "#2a3546"),
+            "disabled": ("#64748b", "#0f172a", "#1e293b"),
+            "idle":     ("#94a3b8", "#0b1220", "#1e293b"),
             "active":   ("#38bdf8", "rgba(56, 189, 248, 0.14)", "#0284c7"),
-            "done":     ("#34d399", "rgba(16, 185, 129, 0.14)", "#065f46"),
+            "done":     ("#34d399", "rgba(16, 185, 129, 0.12)", "rgba(16, 185, 129, 0.35)"),
         }
         fg, bg, border = styles.get(state, styles["idle"])
         label.setText(text)
@@ -1776,10 +1778,10 @@ class AutoProcessTab(QWidget):
         edit.setPlaceholderText("e.g. Not a brief, duplicate, etc.")
         edit.setStyleSheet(
             "QLineEdit {"
-            "  background-color: #1a212e;"
-            "  border: 1px solid #2e3848;"
+            "  background-color: #111827;"
+            "  border: 1px solid #334155;"
             "  border-radius: 6px;"
-            "  color: #e2e8f0;"
+            "  color: #f1f5f9;"
             "  padding: 6px 10px;"
             "}"
         )
@@ -1881,7 +1883,7 @@ class AutoProcessTab(QWidget):
         elif st == "error":
             msg = message or "Connection failed — check port and try again"
             self.lexis_status_lbl.setStyleSheet(
-                "color: #f87171; font-weight: 600; font-size: 11px; background: transparent;"
+                "color: #fca5a5; font-weight: 600; font-size: 11px; background: transparent;"
             )
             self.lexis_status_lbl.setText(f"●  {msg}")
             self.open_lexis_btn.setText("1. Connect to Lexis")

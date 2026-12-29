@@ -16,6 +16,9 @@ oh_2nd_headless/
 playwright-report/
 test-results/
 .playwright-mcp/
+.chrome_nyscef_profile/
+BPMCourtAutoScan_Data/collect/**/*chrome*/**
+BPMCourtAutoScan_Data/collect/**/*headless*/**
 
 # App outputs, downloads, logs & temp files
 output/
