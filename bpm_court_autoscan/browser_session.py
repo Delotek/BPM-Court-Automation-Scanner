@@ -461,8 +461,11 @@ class CDPBrowserSession:
 
         profile_dir = self.profile_dir
         profile_key = str(profile_dir)
-        from bpm_court_autoscan import default_output_dir
-        download_dir = str(default_output_dir())
+        from bpm_court_autoscan import manual_collect_dir
+        # Point Chrome's download preference at the Manual Collect Download
+        # root, NOT Manual Collect Download\New York — New York must stay lazy
+        # and only appear when a NY brief PDF is actually saved.
+        download_dir = str(manual_collect_dir())
 
         session = _CDP_SESSIONS.get(profile_key)
         persisted_port = None

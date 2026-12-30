@@ -2471,7 +2471,13 @@ class CollectTab(QWidget):
 
     def open_output_folder(self) -> None:
         out_dir = resolve_output_dir(self.config)
-        out_dir.mkdir(parents=True, exist_ok=True)
+        if not out_dir.exists():
+            # Never create an empty New York folder just to open it; show the
+            # Manual Collect Download root instead (created only if missing).
+            from bpm_court_autoscan import manual_collect_dir
+
+            out_dir = manual_collect_dir()
+            out_dir.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(out_dir)))
 
     def toggle_selected_done(self) -> None:

@@ -44,11 +44,12 @@ def _pick_pdf(arg: str | None) -> Path:
             raise SystemExit(f"PDF not found: {p}")
         return p
     # Default: first PDF under the collected data folder.
-    root = _REPO_ROOT / "BPMCourtAutoScan_Data" / "collect"
+    root = _REPO_ROOT / "BPMCourtAutoScan_Data" / "Manual Collect Download"
     for candidate in sorted(root.rglob("*.pdf")):
         return candidate
     raise SystemExit(
-        "No PDF found under BPMCourtAutoScan_Data\\collect - pass one explicitly:\n"
+        "No PDF found under BPMCourtAutoScan_Data\\Manual Collect Download - "
+        "pass one explicitly:\n"
         "  .venv\\Scripts\\python.exe tools\\dryrun_acrobat_note.py path\\to\\file.pdf"
     )
 

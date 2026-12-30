@@ -28,12 +28,12 @@ court:
   id: NY_AD2
   name: "New York \u2014 AD2 (NYSCEF)"
 output:
-  # dir is unset here so the code default applies: BPMCourtAutoScan_Data/
-  # collect/NY_AD2 next to BPMCourtAutoScan.exe (or the project root when
-  # running from source). Override it here or in Settings if a custom
-  # location is ever needed.
-  # log_dir is unset so the code default applies: %LOCALAPPDATA%/
-  # BPMCourtAutoScan/logs (outside the user-facing data tree).
+  # dir is unset here so the code default applies:
+  # BPMCourtAutoScan_Data/Manual Collect Download/New York next to
+  # BPMCourtAutoScan.exe (or the project root when running from source).
+  # Override it here or in Settings if a custom location is ever needed.
+  # log_dir is unset so the code default applies:
+  # BPMCourtAutoScan_Data/logs (inside the user-facing data tree).
   subfolder: null
 pause_seconds_between_dockets: 2
 selectors:

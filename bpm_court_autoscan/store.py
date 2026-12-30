@@ -131,6 +131,11 @@ def ensure_dirs(config: dict[str, Any]) -> dict[str, Path]:
         "screenshots_dir": log_dir / "screenshots",
     }
     for folder in paths.values():
+        if folder == output_dir:
+            # The brief download folder (Manual Collect Download\New York by
+            # default) is created lazily — only right before a PDF is saved in
+            # the download flow — never at startup, Connect, or tab init.
+            continue
         folder.mkdir(parents=True, exist_ok=True)
     return paths
 

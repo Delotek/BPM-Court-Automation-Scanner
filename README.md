@@ -9,9 +9,9 @@ This tool performs **collection only** (identifying brief documents on NYSCEF an
 1. Open the [GitHub Releases](https://github.com/Delotek/BPM-Court-Automation-Scanner/releases) page and download the single standalone `BPMCourtAutoScan.exe` from release **v1.0.0** or newer. It is one self-contained file — no ZIP, no unzipping, no `_internal` folder.
 2. Put it in any local folder (the app creates `BPMCourtAutoScan_Data` next to it), and run `BPMCourtAutoScan.exe`. It has no other required files: the court config and app icon are bundled inside the exe. Windows SmartScreen may prompt on first run — click **More info → Run anyway**.
 3. Where your data lives:
-   - **Downloaded brief PDFs**: `BPMCourtAutoScan_Data\collect\NY_AD2\` next to `BPMCourtAutoScan.exe` (configurable in the app's Settings).
-   - **Settings**: `%APPDATA%\BPMCourtAutoScan\settings.json`.
-   - **State, logs, and the managed browser profile**: `%LOCALAPPDATA%\BPMCourtAutoScan\`.
+   - **Downloaded brief PDFs**: `BPMCourtAutoScan_Data\Manual Collect Download\` next to `BPMCourtAutoScan.exe` — New York briefs in `New York\<source listing folder>\`, Ohio briefs in `Ohio\<County> <Year>\` (output folder configurable in the app's Settings).
+   - **Settings**: `BPMCourtAutoScan_Data\settings.json`.
+   - **State and logs**: `BPMCourtAutoScan_Data\logs\`; managed Chrome profiles: `BPMCourtAutoScan_Data\chrome_profile\`.
 4. No admin rights are needed. The app uses your installed Google Chrome (or Microsoft Edge, selectable in Settings); it does not bundle a browser and makes no network request until you click **Connect**.
 
 To update, download the newest release's exe and replace your local copy. Your settings, state, and downloaded PDFs are untouched.
@@ -69,7 +69,7 @@ To update, download the newest release's exe and replace your local copy. Your s
 
 5. **Download**
    - Select 5 dockets in the Hit-List and click **Download Selected** (or click **Download All PDFs (N)**).
-   - Check `output.dir` (default `BPMCourtAutoScan_Data\collect\NY_AD2` next to the exe) to confirm the brief PDFs were saved with their original filenames.
+   - Check `output.dir` (default `BPMCourtAutoScan_Data\Manual Collect Download\New York` next to the exe) to confirm the brief PDFs were saved with their original filenames.
 
 6. **Accuracy check**
    - Open the **Accuracy** tab, pick your manual results CSV (`docket,manual_result`) and the saved month state JSON, and click **Compare**.

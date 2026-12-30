@@ -24,7 +24,7 @@ from playwright.sync_api import (  # pyright: ignore[reportMissingImports]
 )
 
 from bpm_court_autoscan.browser_session import CDPBrowserSession, is_profile_busy
-from bpm_court_autoscan import default_output_dir
+from bpm_court_autoscan import default_output_dir, ny_ad2_chrome_profile_dir, ny_download_dir
 
 from bpm_court_autoscan.motion_list import (
     KIND_DECISION,
@@ -177,7 +177,7 @@ class NYAD2Adapter(CourtAdapter):
         the next ``open()`` reuses the same live page. Google Chrome is
         launched as a plain Windows process (``subprocess.Popen``) with only
         ``--remote-debugging-port``, ``--user-data-dir`` (the persistent
-        ``log_dir/chrome_profile``), ``--no-first-run``, and
+        ``chrome_profile`` under the data root), ``--no-first-run``, and
         ``--no-default-browser-check`` — no automation flags, no custom user
         agent — so its fingerprint matches a normally opened Chrome and
         Cloudflare does not challenge it. Because the profile persists across
@@ -234,7 +234,7 @@ class NYAD2Adapter(CourtAdapter):
         else:
             self._cdp_session = CDPBrowserSession(
                 channel=channel.lower(),
-                profile_dir=resolve_log_dir(self.config) / "chrome_profile",
+                profile_dir=ny_ad2_chrome_profile_dir(),
                 executable_path=browser_cfg.get("executable_path"),
                 on_log=self.on_log,
             )
@@ -1508,7 +1508,7 @@ class NYAD2Adapter(CourtAdapter):
         behavior="allow" so Chrome downloads directly to disk with no temp
         UUID copies and no inline PDF viewer tab.
         """
-        target_dir = Path(default_output_dir())
+        target_dir = Path(ny_download_dir())
         target_dir.mkdir(parents=True, exist_ok=True)
         download_dir = str(target_dir)
 

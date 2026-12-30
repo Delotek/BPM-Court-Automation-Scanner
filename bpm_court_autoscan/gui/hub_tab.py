@@ -80,7 +80,13 @@ class HubTab(QWidget):
 
     def _open_pdfs_folder(self) -> None:
         out_dir = resolve_output_dir(self.config)
-        out_dir.mkdir(parents=True, exist_ok=True)
+        if not out_dir.exists():
+            # Never create an empty New York folder just to open it; show the
+            # Manual Collect Download root instead.
+            from bpm_court_autoscan import manual_collect_dir
+
+            out_dir = manual_collect_dir()
+            out_dir.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(out_dir)))
 
     def reload(self) -> None:

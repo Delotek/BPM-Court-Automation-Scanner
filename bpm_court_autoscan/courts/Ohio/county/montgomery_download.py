@@ -49,7 +49,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Dict, List
 
-from bpm_court_autoscan import default_output_dir
+from bpm_court_autoscan import montgomery_chrome_profile_dir, sanitize_folder_name
 from bpm_court_autoscan.browser_session import CDPBrowserSession
 
 MONTGOMERY_URL = "https://pro.mcohio.org/"
@@ -1794,6 +1794,8 @@ def _read_file_date(page: Any) -> str:
 def download_montgomery_briefs(
     cases: List[Dict[str, Any]],
     output_dir: str,
+    county: str = "Montgomery",
+    year: str = "",
     headless: bool = False,
     on_progress: Callable[[int, int, str], None] | None = None,
     on_log: Callable[[str], None] | None = None,
@@ -1832,8 +1834,10 @@ def download_montgomery_briefs(
     stop = should_stop or (lambda: False)
     emit_case = on_case_result
 
-    # The output_dir is now the base Ohio directory (e.g., ...\Ohio).
-    # Each case's PDFs go into Montgomery <YYYY> subfolders derived from the File Date.
+    # The output_dir is the base Ohio directory
+    # (BPMCourtAutoScan_Data/Manual Collect Download/Ohio). Each case's PDFs
+    # go into a {County} {Year} subfolder — from the selected county/year when
+    # provided, otherwise derived from the case's File Date.
     base_out = Path(output_dir).resolve()
     log(f"Base output folder (resolved): {base_out}")
     base_out.mkdir(parents=True, exist_ok=True)
@@ -1869,7 +1873,7 @@ def download_montgomery_briefs(
 
     session = CDPBrowserSession(
         channel="chrome",
-        profile_dir=Path(default_output_dir()) / "Ohio" / "montgomery_chrome_profile",
+        profile_dir=montgomery_chrome_profile_dir(),
         headless=False,  # Real headed Chrome so the user can solve CAPTCHAs.
         on_log=log,
     )
@@ -2022,8 +2026,13 @@ def download_montgomery_briefs(
                     # Summary tab -> Case Information -> File Date (before Docket).
                     file_date = _read_file_date(case_page)
 
-                    # Route this case's PDFs into Montgomery <YYYY> subfolder.
-                    year_folder_name = _extract_year_from_file_date(file_date)
+                    # Route this case's PDFs into the {County} {Year} folder.
+                    # When the caller passes the selected year (Scan & Download),
+                    # that year wins; otherwise derive it from the case's File Date.
+                    if str(year).strip():
+                        year_folder_name = sanitize_folder_name(f"{county} {year}")
+                    else:
+                        year_folder_name = _extract_year_from_file_date(file_date)
                     year_folder_path = base_out / year_folder_name
 
                     if year_folder_name != current_year_folder:

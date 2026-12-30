@@ -69,12 +69,30 @@ def load_settings(path: Path | str | None = None) -> tuple[dict[str, Any], str |
         for key in DEFAULT_SETTINGS:
             if key in data and data[key] is not None:
                 merged[key] = data[key]
+        if merged.get("output_dir"):
+            merged["output_dir"] = _migrate_legacy_output_dir(str(merged["output_dir"]))
         return merged, None
     except (OSError, json.JSONDecodeError, ValueError):
         return (
             defaults,
             f"Settings file {settings_path.name} could not be read; using default settings.",
         )
+
+
+def _migrate_legacy_output_dir(value: str) -> str:
+    """Rewrite a persisted ``<data root>\\collect...`` output dir to the new
+    ``Manual Collect Download\\New York`` location. Custom locations are kept."""
+    try:
+        p = Path(value)
+    except (OSError, ValueError):
+        return value
+    try:
+        rel = p.relative_to(default_data_root())
+    except ValueError:
+        return value
+    if rel.parts and rel.parts[0].lower() == "collect":
+        return str(default_output_dir())
+    return value
 
 
 def save_settings(settings: dict[str, Any], path: Path | str | None = None) -> Path:

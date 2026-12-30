@@ -35,6 +35,7 @@ from bpm_court_autoscan.state import (
     set_docket_done,
     set_retrieval,
 )
+from bpm_court_autoscan import ny_ad2_chrome_profile_dir
 from bpm_court_autoscan.store import (
     sanitize_filename as store_sanitize_filename,
     COLLISION,
@@ -228,7 +229,7 @@ def retrieve_all_months_documents(
     ) as active_adapter:
         from bpm_court_autoscan.browser_session import profile_busy
 
-        with profile_busy(paths["log_dir"] / "chrome_profile"):
+        with profile_busy(ny_ad2_chrome_profile_dir()):
             grouped = active_adapter.list_all_months_documents()
 
     saved: dict[str, dict[str, Any]] = {}
@@ -356,7 +357,7 @@ def scan_month(
     summary = ScanSummary(month_key=month_key, state=state)
 
     from bpm_court_autoscan.browser_session import profile_busy
-    with profile_busy(paths["log_dir"] / "chrome_profile"):
+    with profile_busy(ny_ad2_chrome_profile_dir()):
         with _adapter_context(
             adapter, config, headless, on_human_verification, on_log
         ) as active_adapter:
@@ -918,7 +919,7 @@ def download_hits(
     ) as active_adapter:
         from bpm_court_autoscan.browser_session import profile_busy
 
-        with profile_busy(paths["log_dir"] / "chrome_profile"):
+        with profile_busy(ny_ad2_chrome_profile_dir()):
             for index, docket in enumerate(target_dockets):
                 if stop_event and stop_event.is_set():
                     summary.stopped = True

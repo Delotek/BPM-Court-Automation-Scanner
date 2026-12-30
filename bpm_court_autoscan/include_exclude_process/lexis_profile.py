@@ -16,13 +16,13 @@ import socket
 from pathlib import Path
 from typing import Any
 
-from bpm_court_autoscan import default_data_root
+from bpm_court_autoscan import chrome_profiles_dir
 from bpm_court_autoscan.browser_session import resolve_browser_executable
 
 # Fixed CDP port for the isolated Lexis browser (decision 4).
 DEFAULT_LEXIS_PORT = 9222
 
-# Dedicated profile directory, under the app data root (never chrome_profile).
+# Dedicated profile directory, inside the shared chrome_profile parent folder.
 LEXIS_PROFILE_DIRNAME = "lexis_chrome_profile"
 
 # Exact channel required for Lexis — Google Chrome, never Edge / bundled Chromium.
@@ -36,11 +36,13 @@ class LexisPortError(RuntimeError):
 def lexis_profile_dir(data_root: Path | str | None = None) -> Path:
     """Return the isolated Lexis profile directory.
 
-    Default: ``<data root>/lexis_chrome_profile``. This is separate from the
-    NYAD2 ``chrome_profile`` and from the user's personal Chrome profile.
+    Default: ``<data root>/chrome_profile/lexis_chrome_profile`` — all Chrome
+    user-data profiles live under the single ``chrome_profile/`` parent. This
+    is separate from the NYAD2 profile and from the user's personal Chrome.
     """
-    root = Path(data_root) if data_root is not None else default_data_root()
-    return root / LEXIS_PROFILE_DIRNAME
+    if data_root is not None:
+        return Path(data_root) / "chrome_profile" / LEXIS_PROFILE_DIRNAME
+    return chrome_profiles_dir() / LEXIS_PROFILE_DIRNAME
 
 
 def _port_is_bound(port: int, host: str = "127.0.0.1") -> bool:

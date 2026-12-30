@@ -3,9 +3,10 @@ import certifi
 
 # Single-file build: dist/BPMCourtAutoScan.exe (no sibling files required).
 # Read-only resources (config, icon) are bundled inside the exe and extracted
-# to sys._MEIPASS at runtime; user data (PDFs) lives next to the exe under
-# BPMCourtAutoScan_Data\collect\NY_AD2, while state/logs stay in
-# %LOCALAPPDATA%\BPMCourtAutoScan\ and %APPDATA%\BPMCourtAutoScan\_.
+# to sys._MEIPASS at runtime; user data lives next to the exe under
+# BPMCourtAutoScan_Data\: downloaded PDFs in "Manual Collect Download\"
+# (New York / Ohio/<County> <Year>), all Chrome profiles in "chrome_profile\",
+# state/logs in "logs\".
 #
 a = Analysis(
     ['bpm_court_autoscan/app.py'],

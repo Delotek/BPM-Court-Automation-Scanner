@@ -5,7 +5,7 @@ import re
 import time
 
 from bpm_court_autoscan.browser_session import CDPBrowserSession
-from bpm_court_autoscan import default_output_dir
+from bpm_court_autoscan import ohio_rod_headless_profile_dir
 
 OHIO_ROD_URL = "https://www.supremecourt.ohio.gov/rod/docs/?source=2"
 
@@ -87,7 +87,7 @@ def fetch_Ohio_filters(headless: bool = True) -> dict[str, Any]:
 
     session = CDPBrowserSession(
         channel="chrome",
-        profile_dir=Path(default_output_dir()) / "Ohio_headless",
+        profile_dir=ohio_rod_headless_profile_dir(),
         headless=headless,
     )
     try:
@@ -168,7 +168,7 @@ def fetch_Ohio_cases(
 
     session = CDPBrowserSession(
         channel="chrome",
-        profile_dir=Path(default_output_dir()) / "Ohio_headless",
+        profile_dir=ohio_rod_headless_profile_dir(),
         headless=headless,
     )
     try:

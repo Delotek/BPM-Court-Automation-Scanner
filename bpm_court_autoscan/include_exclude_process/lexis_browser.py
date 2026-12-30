@@ -23,7 +23,7 @@ from typing import Any, Callable
 
 from playwright.sync_api import Page
 
-from bpm_court_autoscan import default_output_dir
+from bpm_court_autoscan import manual_collect_dir
 from bpm_court_autoscan.browser_session import (
     _CDP_SESSIONS,
     _CLEAN_LAUNCH_FLAGS,
@@ -166,7 +166,9 @@ class FixedPortCDPBrowserSession(CDPBrowserSession):
             "Browser.setDownloadBehavior",
             {
                 "behavior": "allow",
-                "downloadPath": str(default_output_dir()),
+                # Manual Collect Download root, not New York — keep the NY
+                # folder lazy until a brief PDF is actually saved there.
+                "downloadPath": str(manual_collect_dir()),
                 "eventsEnabled": True,
             },
         )

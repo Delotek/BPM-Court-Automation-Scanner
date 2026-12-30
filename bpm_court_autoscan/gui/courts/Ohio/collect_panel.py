@@ -5,7 +5,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from bpm_court_autoscan import default_output_dir
+from bpm_court_autoscan import manual_collect_dir, ohio_dir
 
 from PySide6.QtCore import Qt, QUrl, QTimer
 from PySide6.QtGui import QDesktopServices
@@ -348,6 +348,7 @@ class Oh2ndCollectPanel(QWidget):
         self.on_state_changed = on_state_changed
         self._busy = False
         self._worker: Oh2ndWorker | None = None
+        self._selected_year: str = ""
         self._rows: list[dict[str, str]] = []
         self._filtered_rows: list[dict[str, str]] = []
         # Connection state reported to the main window via on_state_changed().
@@ -654,6 +655,7 @@ class Oh2ndCollectPanel(QWidget):
         self.progress_label.setText("Scan Progress: fetching cases...")
 
         selected_year = self.year.currentData() or self.year.currentText()
+        self._selected_year = str(selected_year or "").strip()
         cv = self.county.currentData()
         source = self.source.currentData() or "2"
 
@@ -710,15 +712,17 @@ class Oh2ndCollectPanel(QWidget):
         self.summary_strip.setText(f"Downloading {len(cases)} Montgomery brief(s)...")
         self.progress_label.setText("Scan Progress: downloading (Google Chrome)...")
 
-        out_cfg = (self.config or {}).get("output", {})
-        output_dir = str(
-            Path(out_cfg.get("dir") or default_output_dir()) / "Montgomery"
-        )
+        # Downloads land in Manual Collect Download/Ohio/{County} {Year}/ —
+        # the folder is created lazily by the download worker, not here.
+        county_name = str(cases[0].get("county") or "Montgomery").strip()
+        output_dir = str(ohio_dir())
 
         self._worker = Oh2ndWorker(
             mode="download",
             cases=cases,
             output_dir=output_dir,
+            county=county_name,
+            year=self._selected_year,
             headless=False,
         )
         self._worker.progress_updated.connect(self._on_download_progress)
@@ -1003,8 +1007,9 @@ class Oh2ndCollectPanel(QWidget):
         return True
 
     def open_output_folder(self) -> None:
-        out_cfg = (self.config or {}).get("output", {})
-        out_dir = Path(out_cfg.get("dir") or default_output_dir())
+        # Open Manual Collect Download; never pre-create Ohio/<County> <Year>
+        # folders — those are created lazily on Scan & Download.
+        out_dir = manual_collect_dir()
         out_dir.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(out_dir)))
 
@@ -1015,9 +1020,8 @@ class Oh2ndCollectPanel(QWidget):
             QMessageBox.information(self, "No Cases", "There are no scanned cases to export yet.")
             return
 
-        # Default save path: OHCOA_Montgomery_Collected_YYYYMMDD.xlsx in the output dir
-        out_cfg = (self.config or {}).get("output", {})
-        out_dir = Path(out_cfg.get("dir") or default_output_dir())
+        # Default save path: OHCOA_Montgomery_Collected_YYYYMMDD.xlsx in Manual Collect Download
+        out_dir = manual_collect_dir()
         today_str = datetime.now().strftime("%Y%m%d")
         default_name = f"OHCOA_Montgomery_Collected_{today_str}.xlsx"
         file_path, _ = QFileDialog.getSaveFileName(

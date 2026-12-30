@@ -158,7 +158,7 @@ STEPS = (
         "AutoScan runs a real Google Chrome window through Playwright, the "
         "app's only browser automation engine, with a permanent browser "
         "profile stored "
-        "under the logs folder (chrome_profile). The profile keeps Cloudflare "
+        "under the app's chrome_profile folder (BPMCourtAutoScan_Data\\chrome_profile). The profile keeps Cloudflare "
         "clearance cookies between runs, and the browser window stays open "
         "after Connect until you click Disconnect or close the app so the "
         "session is not discarded — this does not guarantee that NYSCEF will "

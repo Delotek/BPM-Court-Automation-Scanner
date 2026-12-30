@@ -37,7 +37,7 @@ def test_frozen_data_root_is_next_to_exe_not_meipass(monkeypatch: pytest.MonkeyP
     assert root != Path(r"C:\Users\app\AppData\Local\Temp\_MEI12345") / "BPMCourtAutoScan_Data"
 
     out = default_output_dir()
-    assert out == Path(r"C:\Tools\BPMCourtAutoScan_Data\collect\NY_AD2")
+    assert out == Path(r"C:\Tools\BPMCourtAutoScan_Data\Manual Collect Download\New York")
 
 
 def test_frozen_app_dir_is_exe_parent(monkeypatch: pytest.MonkeyPatch) -> None:

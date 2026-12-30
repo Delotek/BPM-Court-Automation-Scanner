@@ -17,8 +17,9 @@ playwright-report/
 test-results/
 .playwright-mcp/
 .chrome_nyscef_profile/
-BPMCourtAutoScan_Data/collect/**/*chrome*/**
-BPMCourtAutoScan_Data/collect/**/*headless*/**
+BPMCourtAutoScan_Data/chrome_profile/
+BPMCourtAutoScan_Data/Manual Collect Download/
+BPMCourtAutoScan_Data/collect/
 
 # App outputs, downloads, logs & temp files
 output/
