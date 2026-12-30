@@ -2577,6 +2577,20 @@ class CollectTab(QWidget):
         if self._on_state_changed:
             self._on_state_changed()
 
+    def clear_screen_only(self) -> None:
+        """Clear tables, search text, log, and progress bars — no dialog.
+
+        Called directly by the header "Clear & Reset All" dialog so the old
+        "Choose what to clear or delete" dialog never pops up.
+        """
+        if self.is_busy():
+            self._on_status("Stop the running task before clearing.")
+            return
+        self.search_edit.clear()
+        self._reset_screen()
+        self._refresh_summaries()
+        self._refresh_scan_progress_panel()
+
     def _reset_screen(self) -> None:
         self._documents = []
         self._manual_dockets = None

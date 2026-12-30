@@ -985,9 +985,9 @@ class MainWindow(QMainWindow):
             confirm_result = confirm_dialog.exec()
             if confirm_result == QMessageBox.Cancel:
                 # Revert the Assigned Court combo box back to the previous court
-                blockSignals(True)
+                self.court_combo.blockSignals(True)
                 self.court_combo.setCurrentIndex(index)
-                blockSignals(False)
+                self.court_combo.blockSignals(False)
                 return
             else:
                 # Stop the active job and then switch
@@ -1334,13 +1334,109 @@ class MainWindow(QMainWindow):
         dlg = ClearResetDialog(parent=self)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
-        opts = dlg.selections()
+        self._apply_clear_reset(dlg.selections())
+
+    def _apply_clear_reset(self, opts: dict[str, bool]) -> None:
+        """Run the "Clear & Reset All" selections directly — no second dialog.
+
+        This is the ONLY clear/reset interface: the legacy "Choose what to
+        clear or delete" dialog (collect_tab._ResetOptionsDialog) is never
+        opened from here.
+        """
+        import shutil
+        from pathlib import Path
+
+        from bpm_court_autoscan import chrome_profiles_dir, manual_collect_dir
+        from bpm_court_autoscan.browser_session import terminate_all_browser_sessions
+
+        done: list[str] = []
+
+        # 1. Clear screen and current lists (tables, search text, logs, progress).
         if opts["clear_ui"]:
             for panel in self._court_panels.values():
-                if hasattr(panel, "clear_screen_and_optionally_state"):
-                    panel.clear_screen_and_optionally_state()
-        # Wire opts["clear_caches"], opts["reset_profile"], and opts["delete_downloads"]
-        # to your safe runtime-cleanup helper here.
+                if hasattr(panel, "clear_screen_only"):
+                    panel.clear_screen_only()
+            done.append("screen and current lists")
+
+        # 2. Clear saved cache and old logs (month/docket state, CSVs,
+        #    screenshots, rotated app.log backups).
+        if opts["clear_caches"]:
+            log_dir = resolve_log_dir(self.config)
+            removed = 0
+            state_dir = log_dir / "state"
+            if state_dir.exists():
+                for f in sorted(state_dir.glob("*.json")):
+                    f.unlink(missing_ok=True)
+                    removed += 1
+            for f in sorted(log_dir.glob("*.csv")):
+                f.unlink(missing_ok=True)
+                removed += 1
+            shots = log_dir / "screenshots"
+            if shots.exists():
+                for f in sorted(shots.iterdir()):
+                    if f.is_file():
+                        f.unlink(missing_ok=True)
+                        removed += 1
+            for f in sorted(log_dir.glob("app.log.*")):
+                f.unlink(missing_ok=True)
+                removed += 1
+            loader = getattr(self.collect_tab, "_load_cached_months_from_local_storage", None)
+            if callable(loader):
+                loader()
+            done.append(f"cache and old logs ({removed} file(s))")
+
+        # 3. Reset browser data and cookies: disconnect court browsers,
+        #    terminate launched Chrome processes, then wipe cookies/site data
+        #    inside every profile under chrome_profile/.
+        if opts["reset_profile"]:
+            for panel in self._court_panels.values():
+                if hasattr(panel, "clear_connection"):
+                    try:
+                        panel.clear_connection()
+                    except Exception:
+                        pass
+            terminate_all_browser_sessions()
+            profiles_root = chrome_profiles_dir()
+            cleared = 0
+            if profiles_root.exists():
+                for profile in sorted(profiles_root.iterdir()):
+                    if not profile.is_dir():
+                        continue
+                    for pattern in ("Cookies*", "Site Data*"):
+                        for item in sorted(profile.rglob(pattern), key=lambda p: len(p.parts), reverse=True):
+                            try:
+                                if item.is_dir():
+                                    shutil.rmtree(item, ignore_errors=True)
+                                else:
+                                    item.unlink(missing_ok=True)
+                                cleared += 1
+                            except OSError:
+                                pass
+            done.append(f"browser cookies/site data ({cleared} item(s))")
+
+        # 4. Delete downloaded court files under Manual Collect Download.
+        if opts["delete_downloads"]:
+            mcd = manual_collect_dir()
+            deleted = 0
+            if mcd.exists():
+                for f in sorted(mcd.rglob("*"), key=len, reverse=True):
+                    if f.is_file():
+                        f.unlink(missing_ok=True)
+                        deleted += 1
+                for d in sorted(mcd.rglob("*"), key=len, reverse=True):
+                    if d.is_dir():
+                        try:
+                            d.rmdir()  # prune emptied folders only
+                        except OSError:
+                            pass
+            done.append(f"downloaded court files ({deleted} file(s))")
+
+        if done:
+            self.collect_tab.append_log(
+                "Clear & Reset All — done: " + "; ".join(done) + ".", "SUCCESS"
+            )
+        else:
+            self.collect_tab.append_log("Clear & Reset All — nothing selected.", "INFO")
         self._sync_header_to_active_court()
 
     def _show_header_menu(self) -> None:

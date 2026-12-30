@@ -309,6 +309,22 @@ def clear_persisted_cdp_port(profile_dir: Path) -> None:
         pass
 
 
+def terminate_all_browser_sessions() -> None:
+    """Terminate every court browser process tracked during this app run.
+
+    Used by the "Clear & Reset All" -> "Reset browser data and cookies" option
+    before wiping cookies/site data so no process holds the profile files.
+    Sessions we do not own (``process`` is None — attached to a pre-existing
+    window) are detached from the registry but never killed.
+    """
+    for key, session in list(_CDP_SESSIONS.items()):
+        process = session.get("process")
+        if process is not None:
+            _terminate_process(process)
+        clear_persisted_cdp_port(Path(key))
+    _CDP_SESSIONS.clear()
+
+
 def _terminate_process(process: Any) -> None:
     """terminate -> wait(5s) -> kill; registry entries removed by identity."""
     try:
