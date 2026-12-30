@@ -20,15 +20,16 @@ a = Analysis(
         # the frozen exe (updater.py uses it via ssl.create_default_context).
         (certifi.where(), 'certifi'),
     ],
-    hiddenimports=['certifi', 'PySide6.QtWebEngineWidgets'],
+    hiddenimports=['certifi'],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
     excludes=[
         # Qt/PySide6 modules the app never imports (app uses QtWidgets/QtGui/
         # QtCore/QtSvg only; collection runs CDP against the user's own Edge).
-        # QtWebEngineWidgets is required by app.py for QWebEngineView.
-        'PySide6.QtWebEngineQuick',
+        # Workflow guide uses QTextBrowser, not QtWebEngine.
+        'PySide6.QtWebEngineCore',
+        'PySide6.QtWebEngineWidgets',
         'PySide6.QtWebEngineQuick',
         'PySide6.QtWebChannel',
         'PySide6.QtWebSockets',
@@ -82,6 +83,37 @@ pyz = PYZ(a.pure)
 # connect_over_cdp.
 a.binaries = [b for b in a.binaries if '.local-browsers' not in b[1]]
 a.datas = [d for d in a.datas if '.local-browsers' not in d[1]]
+
+# Filter out unused Qt6 DLLs and plugins to reduce exe size.
+# These are explicitly unnecessary for the app's current features:
+# - opengl32sw.dll: software OpenGL renderer, app uses QtWidgets only
+# - Qt6Pdf/Qml/Quick/VirtualKeyboard: not imported
+# - qoffscreen/qminimal: headless/minimal platforms not needed
+# - qpdf/qwebp/qtiff: image format plugins not used
+_unused_binaries = {
+    'opengl32sw.dll',
+    'qt6pdf.dll',
+    'qt6virtualkeyboard.dll',
+    'qt6quick.dll',
+    'qt6qml.dll',
+    'qt6qmlmeta.dll',
+    'qt6qmlmodels.dll',
+    'qt6qmlworkerscript.dll',
+    'qtvirtualkeyboardplugin.dll',
+    'qoffscreen.dll',
+    'qminimal.dll',
+    'qpdf.dll',
+    'qwebp.dll',
+    'qtiff.dll',
+}
+
+def _is_unused_binary(b):
+    """Check if binary is in the unused set (match by basename, case-insensitive)."""
+    dest_path = b[0].replace('/', '\\').lower()
+    basename = dest_path.split('\\')[-1] if '\\' in dest_path else dest_path
+    return basename in _unused_binaries
+
+a.binaries = [b for b in a.binaries if not _is_unused_binary(b)]
 
 exe = EXE(
     pyz,

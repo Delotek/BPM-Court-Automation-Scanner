@@ -14,7 +14,7 @@ import tempfile
 from pathlib import Path
 
 from PySide6.QtCore import QUrl
-from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QFileDialog,
     QHBoxLayout,
@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPushButton,
     QVBoxLayout,
+    QTextBrowser,
     QWidget,
 )
 
@@ -252,30 +253,6 @@ class NYWorkflowGuideDialog(QDialog):
 
         self._rendered_html: Path | None = None
 
-        # QtWebEngine is imported lazily here (not at module import time) so the
-        # app can start without pulling in PySide6.QtWebChannel, which the frozen
-        # build (BPMCourtAutoScan.spec) excludes. Opening this dialog triggers
-        # the import only when the user actually asks for the workflow guide.
-        from PySide6.QtWebEngineCore import QWebEnginePage
-        from PySide6.QtWebEngineWidgets import QWebEngineView
-
-        class _GuideWebPage(QWebEnginePage):
-            """Opens external http/https links in the user's default browser."""
-
-            def acceptNavigationRequest(
-                self,
-                url: QUrl,
-                nav_type: QWebEnginePage.NavigationType,
-                is_main_frame: bool,
-            ) -> bool:
-                if (
-                    nav_type == QWebEnginePage.NavigationType.NavigationTypeLinkClicked
-                    and url.scheme() in ("http", "https")
-                ):
-                    QDesktopServices.openUrl(url)
-                    return False
-                return super().acceptNavigationRequest(url, nav_type, is_main_frame)
-
         avail = _avail_screen_rect(self)
         initial_width = 920
         initial_height = 660
@@ -288,16 +265,15 @@ class NYWorkflowGuideDialog(QDialog):
         outer.setContentsMargins(8, 8, 8, 8)
         outer.setSpacing(6)
 
-        # Embedded browser view (dark base color prevents initial white flash)
-        self._view = QWebEngineView(self)
+        # Embedded HTML viewer (dark background, no QtWebEngine dependency)
+        self._view = QTextBrowser(self)
         self._view.setStyleSheet(
-            f"QWebEngineView {{ background-color: {_DARK_CANVAS_BG}; "
-            f"border: 1px solid #2a3441; }}"
+            f"QTextBrowser {{ background-color: {_DARK_CANVAS_BG}; "
+            f"color: #e2e8f0; border: 1px solid #2a3441; }}"
         )
-        self._page = _GuideWebPage(self._view)
-        self._page.setBackgroundColor(QColor(_DARK_CANVAS_BG))
-        self._page.pdfPrintingFinished.connect(self._on_pdf_saved)
-        self._view.setPage(self._page)
+        self._view.setOpenExternalLinks(False)
+        self._view.setOpenLinks(False)
+        self._view.anchorClicked.connect(self._on_link_clicked)
         outer.addWidget(self._view, stretch=1)
 
         # Bottom action row
@@ -349,11 +325,16 @@ class NYWorkflowGuideDialog(QDialog):
         self._rendered_html = _render_live_guide_html(dest)
         self._open_browser_btn.setEnabled(True)
         self._export_pdf_btn.setEnabled(True)
-        self._view.load(QUrl.fromLocalFile(str(self._rendered_html)))
+        self._view.setSource(QUrl.fromLocalFile(str(self._rendered_html)))
 
     def _open_in_browser(self) -> None:
         if self._rendered_html is not None and self._rendered_html.is_file():
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(self._rendered_html)))
+
+    def _on_link_clicked(self, url) -> None:
+        """Open external http/https links in the user's default browser."""
+        if url.scheme() in ("http", "https"):
+            QDesktopServices.openUrl(url)
 
     def _export_pdf(self) -> None:
         if self._rendered_html is None:
@@ -368,12 +349,10 @@ class NYWorkflowGuideDialog(QDialog):
             return
         if not dest.lower().endswith(".pdf"):
             dest += ".pdf"
-        self._page.printToPdf(dest)
-
-    def _on_pdf_saved(self, file_path: str, success: bool) -> None:
-        if success:
-            QMessageBox.information(self, "PDF Exported", f"Saved guide to:\n{file_path}")
-        else:
+        try:
+            self._view.document().printToPdf(dest)
+            QMessageBox.information(self, "PDF Exported", f"Saved guide to:\n{dest}")
+        except Exception:
             QMessageBox.warning(
-                self, "PDF Export Failed", f"Could not save PDF to:\n{file_path}"
+                self, "PDF Export Failed", f"Could not save PDF to:\n{dest}"
             )

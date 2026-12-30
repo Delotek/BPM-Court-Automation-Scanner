@@ -35,6 +35,43 @@ VERIFICATION_TIMEOUT_SECONDS: float | None = None  # Wait indefinitely until sol
 
 BROWSER_CLOSED_MESSAGE = "Failed to connect: browser was closed while connecting."
 
+
+def _run_verification_wait(
+    stop_event: threading.Event,
+    emit_log: Callable[[str], None],
+    location: str,
+    is_complete: Callable[[], bool],
+) -> bool:
+    """Shared manual-verification wait with clean logging on entry and cancel.
+
+    Polls ``is_complete`` every 0.25 s. Logs when the wait starts (so the
+    user knows the task is paused on manual verification and how to cancel)
+    and when the user-requested stop ends it — the wait itself stays
+    indefinite until the challenge clears or Stop is pressed.
+    """
+    deadline = (
+        None
+        if VERIFICATION_TIMEOUT_SECONDS is None
+        else time.monotonic() + VERIFICATION_TIMEOUT_SECONDS
+    )
+    emit_log(
+        f"Manual verification required on {location} — complete it in the "
+        "visible browser window; the task resumes automatically. "
+        "Press Stop to cancel."
+    )
+    while True:
+        if is_complete():
+            return True
+        if stop_event.is_set():
+            emit_log(f"Manual verification wait cancelled (stop requested) on {location}.")
+            return False
+        if deadline is not None and time.monotonic() >= deadline:
+            raise HumanVerificationRequired(
+                f"Verification timed out after {int(VERIFICATION_TIMEOUT_SECONDS) // 60} minutes "
+                f"waiting for manual verification on {location}."
+            )
+        stop_event.wait(0.25)  # 0.25s poll
+
 _CLOSE_SHAPED_ERROR_NAMES = {"TargetClosedError"}
 
 
@@ -173,23 +210,12 @@ class CollectorWorker(QThread):
         self, docket: str, is_complete: Callable[[], bool]
     ) -> bool:
         self.verification_required.emit(docket)
-        deadline = (
-            None
-            if VERIFICATION_TIMEOUT_SECONDS is None
-            else time.monotonic() + VERIFICATION_TIMEOUT_SECONDS
+        cleared = _run_verification_wait(
+            self.stop_event, self.log_message.emit, docket, is_complete
         )
-        while True:
-            if is_complete():
-                self.verification_cleared.emit(docket)
-                return True
-            if self.stop_event.is_set():
-                return False
-            if deadline is not None and time.monotonic() >= deadline:
-                raise HumanVerificationRequired(
-                    f"Verification timed out after {int(VERIFICATION_TIMEOUT_SECONDS) // 60} minutes "
-                    f"waiting for manual verification on {docket}."
-                )
-            self.stop_event.wait(0.25)  # 0.25s poll
+        if cleared:
+            self.verification_cleared.emit(docket)
+        return cleared
 
     def run(self) -> None:
         try:
@@ -225,23 +251,12 @@ class MonthBrowserWorker(QThread):
         self, location: str, is_complete: Callable[[], bool]
     ) -> bool:
         self.verification_required.emit(location)
-        deadline = (
-            None
-            if VERIFICATION_TIMEOUT_SECONDS is None
-            else time.monotonic() + VERIFICATION_TIMEOUT_SECONDS
+        cleared = _run_verification_wait(
+            self.stop_event, self.log_message.emit, location, is_complete
         )
-        while True:
-            if is_complete():
-                self.verification_cleared.emit(location)
-                return True
-            if self.stop_event.is_set():
-                return False
-            if deadline is not None and time.monotonic() >= deadline:
-                raise HumanVerificationRequired(
-                    f"Verification timed out after {int(VERIFICATION_TIMEOUT_SECONDS) // 60} minutes "
-                    f"waiting for manual verification on {location}."
-                )
-            self.stop_event.wait(0.25)  # 0.25s poll
+        if cleared:
+            self.verification_cleared.emit(location)
+        return cleared
 
     def run(self) -> None:
         logger = get_file_logger("bpm_court_autoscan")
@@ -298,23 +313,12 @@ class ConnectBrowserWorker(QThread):
         self, location: str, is_complete: Callable[[], bool]
     ) -> bool:
         self.verification_required.emit(location)
-        deadline = (
-            None
-            if VERIFICATION_TIMEOUT_SECONDS is None
-            else time.monotonic() + VERIFICATION_TIMEOUT_SECONDS
+        cleared = _run_verification_wait(
+            self.stop_event, self.log_message.emit, location, is_complete
         )
-        while True:
-            if is_complete():
-                self.verification_cleared.emit(location)
-                return True
-            if self.stop_event.is_set():
-                return False
-            if deadline is not None and time.monotonic() >= deadline:
-                raise HumanVerificationRequired(
-                    f"Verification timed out after {int(VERIFICATION_TIMEOUT_SECONDS) // 60} minutes "
-                    f"waiting for manual verification on {location}."
-                )
-            self.stop_event.wait(0.25)  # 0.25s poll
+        if cleared:
+            self.verification_cleared.emit(location)
+        return cleared
 
     def _get_retrieval_phase(self) -> bool:
         """Return the current retrieval phase state."""

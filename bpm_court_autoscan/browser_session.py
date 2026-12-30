@@ -48,6 +48,12 @@ _WINDOWS_BROWSER_PATHS = {
 
 _CDP_PORT_FILE = "cdp_port.txt"
 
+#: Preferred fixed CDP port. The connect flow first tries to attach to an
+#: already-running Chromium listening here (e.g. a Google Chrome started with
+#: --remote-debugging-port=9222) and launches its own browser on this port
+#: when nothing else occupies it.
+_FIXED_CDP_PORT = 9222
+
 # Launched browser processes keyed by profile directory. A fresh session
 # object (per Connect, per adapter) must find the still-running browser from
 # the previous open instead of starting a second one on the same profile
@@ -233,6 +239,35 @@ def cdp_endpoint_alive(port: int) -> bool:
         return False
 
 
+def chromium_cdp_version(port: int) -> str:
+    """Return the Browser string when a Chromium/Chrome DevTools endpoint
+    answers on ``port`` (e.g. 'Chrome/159.0.8154.113'), else ''."""
+    try:
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/json/version", timeout=1.0
+        ) as resp:
+            if resp.status != 200:
+                return ""
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001 - any failure means "not a Chromium endpoint"
+        return ""
+    browser = str(data.get("Browser", "")).strip()
+    lowered = browser.lower()
+    if "chrome" in lowered or lowered.startswith("edg"):
+        return browser
+    return ""
+
+
+def _port_is_free(port: int) -> bool:
+    """True when nothing is listening on / bindable at 127.0.0.1:port."""
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            sock.bind(("127.0.0.1", port))
+        return True
+    except OSError:
+        return False
+
+
 def read_persisted_cdp_port(profile_dir: Path) -> int | None:
     """Read the CDP port a previous app run recorded for this profile, if any.
 
@@ -371,6 +406,7 @@ class CDPBrowserSession:
         self.process: Any = None
         self.port: int | None = None
         self.effective_channel = self.channel
+        self._resolved_executable: str = ""
 
     # -- logging -----------------------------------------------------------
 
@@ -381,19 +417,32 @@ class CDPBrowserSession:
             self.effective_channel, "Chromium"
         )
         version = self._browser_version()
-        # GUI log never shows raw local paths; keep the full path only in the
-        # on-disk debug log.
-        profile_label = self._profile_label_for_log(profile_display)
-        if version:
-            self.on_log(
-                f"Browser: {pretty} {version} (CDP attach) • Mode: persistent "
-                f"profile • Profile: {profile_label}"
+        # Log exactly which browser executable, profile path, and CDP URL
+        # this session actually connected to (requested explicitly; the
+        # old GUI log hid local paths).
+        display_is_url = profile_display.strip().lower().startswith(
+            ("http://", "https://")
+        )
+        if display_is_url:
+            cdp_url = profile_display.strip()
+            profile_label = (
+                str(self.profile_dir) if self.profile_dir is not None else ""
             )
         else:
-            self.on_log(
-                f"Browser: {pretty} (CDP attach) • Mode: persistent profile "
-                f"• Profile: {profile_label}"
+            cdp_url = (
+                f"http://127.0.0.1:{self.port}" if self.port is not None else ""
             )
+            profile_label = str(self.profile_dir) if (
+                self.profile_dir is not None
+            ) else profile_display
+        bits = [f"Browser: {pretty}" + (f" {version}" if version else "") + " (CDP attach)"]
+        if self._resolved_executable:
+            bits.append(f"Executable: {self._resolved_executable}")
+        if cdp_url:
+            bits.append(f"CDP: {cdp_url}")
+        if profile_label:
+            bits.append(f"Profile: {profile_label}")
+        self.on_log(" • ".join(bits))
 
     @staticmethod
     def _profile_label_for_log(profile_display: str) -> str:
@@ -464,6 +513,7 @@ class CDPBrowserSession:
                 "set browser.executable_path in config/ny_ad2.yaml."
             )
         self.effective_channel = self.channel
+        self._resolved_executable = str(executable)
         return str(executable), None
 
     def _launch_and_attach(self) -> None:
@@ -485,6 +535,7 @@ class CDPBrowserSession:
 
         session = _CDP_SESSIONS.get(profile_key)
         persisted_port = None
+        fixed_version = ""
         if (
             session is not None
             and session["process"].poll() is None
@@ -493,6 +544,23 @@ class CDPBrowserSession:
             port = session["port"]
             self.process = session["process"]
             self.port = port
+        elif (
+            fixed_version := chromium_cdp_version(_FIXED_CDP_PORT)
+        ) != "":
+            # An already-running Chrome/Edge is listening on the fixed CDP
+            # port (e.g. Google Chrome started with
+            # --remote-debugging-port=9222). Attach to it instead of
+            # launching another browser.
+            port = _FIXED_CDP_PORT
+            self.process = None
+            self.port = port
+            logger.info(
+                "Attaching to already-running browser on fixed CDP port %d "
+                "(%s), profile: %s",
+                port,
+                fixed_version,
+                self._profile_label_for_log(str(profile_dir)),
+            )
         elif (persisted_port := read_persisted_cdp_port(profile_dir)) is not None:
             # A previous app run left a browser running on this profile; its
             # registry entry died with that process. Re-attach to it instead of
@@ -513,7 +581,10 @@ class CDPBrowserSession:
                 _terminate_process(self.process)
             self.process = None
             _CDP_SESSIONS.pop(profile_key, None)
-            port = free_tcp_port()
+            # Prefer the fixed CDP port so the executable, profile and CDP
+            # URL are stable and documented; fall back to an ephemeral port
+            # when 9222 is already taken.
+            port = _FIXED_CDP_PORT if _port_is_free(_FIXED_CDP_PORT) else free_tcp_port()
             # Write Chrome PDF preferences BEFORE launching fresh Chrome.
             # Chrome ignores edits made after launch and overwrites
             # Preferences on exit, so they must be set while the process
@@ -646,6 +717,6 @@ def _wait_for_initial_tab(context, timeout_ms: int = 10000) -> None:
         pages = [p for p in context.pages if not p.is_closed()]
         if pages:
             return
-        time.monotonic()  # yield
+        time.sleep(0.1)  # yield between polls (was a busy no-op loop)
     # If still nothing after timeout, let the caller decide; some code paths
     # tolerate an empty pages list at this layer.

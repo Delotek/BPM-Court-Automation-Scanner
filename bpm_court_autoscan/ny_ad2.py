@@ -50,6 +50,10 @@ from bpm_court_autoscan.store import sanitize_filename as store_sanitize_filenam
 logger = logging.getLogger(__name__)
 
 
+#: How often the verification watchdog logs the browser's current
+#: URL/page-title state while a manual verification wait is active.
+_VERIFICATION_LOG_INTERVAL_SECONDS = 5.0
+
 _HANDDOWN_EVENT_RE = re.compile(
     r"\{title:'(?P<title>[^']+)'[^}]*?url:'(?P<href>[^']+)'"
     r"[^}]*?start:\s*'(?P<date>\d{4}-\d{2}-\d{2})'[^}]*\}",
@@ -166,7 +170,7 @@ class NYAD2Adapter(CourtAdapter):
         self._cdp_mode = False
         self._process: Any = None
         self._cdp_port: int | None = None
-        self._effective_channel = "msedge"
+        self._effective_channel = "chrome"
         self._current_docket: str = ""
         self._owns_page = False
 
@@ -199,7 +203,10 @@ class NYAD2Adapter(CourtAdapter):
         if self._page is not None and not self._page.is_closed():
             return
         browser_cfg = self.config.get("browser", {})
-        channel = str(browser_cfg.get("channel", "msedge") or "msedge").strip()
+        # Default to Google Chrome: the connect flow attaches to the user's
+        # existing Chrome when one listens on the fixed CDP port, and launches
+        # Chrome (never Edge) when it must start a browser itself.
+        channel = str(browser_cfg.get("channel", "chrome") or "chrome").strip()
         if channel.lower() not in {"chrome", "msedge"}:
             raise ValueError(f"Unsupported browser channel: {channel!r}")
         timeouts = self.config.get("timeouts_ms", {})
@@ -467,16 +474,41 @@ class NYAD2Adapter(CourtAdapter):
                         "The handdowns site is showing a Cloudflare security check. "
                         "Open it in the visible app browser, complete the check, then retry."
                     )
+                def handdowns_cleared() -> bool:
+                    # Cleared only when no challenge is active under either
+                    # detector AND the real handdowns content (month links)
+                    # is visible on the handdowns URL. Cloudflare can show a
+                    # transient non-challenge title mid-reload or issue a
+                    # second challenge right after the first clears; the old
+                    # URL/response-only check declared clearance during those
+                    # moments and Connect then died on the re-challenge.
+                    if self._is_cloudflare_challenge(page):
+                        return False
+                    if self._detect_verification_kind(page) is not None:
+                        return False
+                    if not self._same_handdowns_url(page.url or "", url):
+                        return False
+                    month_selector = (
+                        self._handdowns_selector("month_links")
+                        or 'a[href*="Handdowns/"]'
+                    )
+                    try:
+                        return page.locator(month_selector).count() > 0
+                    except PlaywrightError:
+                        return False
+
                 if not callback(
                     "the handdowns page",
-                    lambda: successful_response
-                    and not self._is_cloudflare_challenge(page),
+                    self._verification_watchdog(page, handdowns_cleared),
                 ):
                     raise HumanVerificationRequired(
                         "Handdowns page Cloudflare verification was not completed."
                     )
-                page.wait_for_load_state("domcontentloaded")
-                if self._is_cloudflare_challenge(page):
+                try:
+                    page.wait_for_load_state("domcontentloaded")
+                except PlaywrightError:
+                    pass  # the clearance reload is already under way
+                if not self._post_clearance_settled(page):
                     raise RuntimeError(
                         "Cloudflare is still showing its verification challenge. "
                         "Complete it in the visible browser before retrying."
@@ -578,6 +610,63 @@ class NYAD2Adapter(CourtAdapter):
         (~300x400+), while ignoring 0x0 or hidden passive embeds.
         """
         return cls._detect_verification_kind(page) is not None
+
+    def _verification_watchdog(
+        self, page: Page, base_check: Callable[[], bool]
+    ) -> Callable[[], bool]:
+        """Wrap a verification completion check with throttled progress logging.
+
+        While a manual-verification wait is active the worker polls the check
+        every 0.25 s. This wrapper logs the browser's current URL and page
+        title about every :data:`_VERIFICATION_LOG_INTERVAL_SECONDS` seconds so
+        the log shows exactly what state the visible browser is in while
+        waiting, instead of the connect appearing to hang silently.
+        """
+        state = {"last_log": 0.0}
+
+        def check() -> bool:
+            now = time.monotonic()
+            if now - state["last_log"] >= _VERIFICATION_LOG_INTERVAL_SECONDS:
+                state["last_log"] = now
+                if self.on_log is not None:
+                    try:
+                        url = page.url
+                        title = page.title()
+                    except PlaywrightError:
+                        url, title = "<page busy navigating>", ""
+                    except Exception:  # noqa: BLE001 - logging must never break the wait
+                        url, title = "<unknown>", ""
+                    self.on_log(
+                        f"Waiting for manual verification — browser page: {url} "
+                        f"(title: {title!r})"
+                    )
+            return base_check()
+
+        return check
+
+    def _post_clearance_settled(self, page: Page, timeout_s: float = 10.0) -> bool:
+        """Poll a bounded window for the post-clearance navigation to settle.
+
+        The instant a Cloudflare challenge clears, the tab is usually still
+        reloading: a single title/locator read can see "Just a moment..."
+        (or a destroyed execution context) and misjudge a successful
+        clearance as a failure — which is what made Connect die right after
+        the user completed the check. Returns True once no challenge is
+        visible within ``timeout_s``.
+        """
+        deadline = time.monotonic() + timeout_s
+        while True:
+            try:
+                if not self._is_cloudflare_challenge(page):
+                    return True
+            except PlaywrightError:
+                pass  # transient mid-reload; retry until the deadline
+            if time.monotonic() >= deadline:
+                return False
+            try:
+                page.wait_for_timeout(500)
+            except PlaywrightError:
+                time.sleep(0.5)
 
     def fetch_available_months(self) -> list[MonthOption]:
         """Discover available months from links and options on the handdowns page."""
@@ -981,14 +1070,17 @@ class NYAD2Adapter(CourtAdapter):
             except Exception:
                 return False
 
-        if not callback(f"source PDF download ({filename})", is_cleared):
+        if not callback(
+            f"source PDF download ({filename})",
+            self._verification_watchdog(page, is_cleared),
+        ):
             return False
 
         try:
             page.wait_for_load_state("domcontentloaded")
         except Exception:
             pass
-        return not self._is_cloudflare_challenge(page)
+        return self._post_clearance_settled(page)
 
     def _select_search_county(self, page: Page) -> None:
         """Pick the configured County filter on CaseSearch before submitting.
@@ -1195,7 +1287,9 @@ class NYAD2Adapter(CourtAdapter):
                 callback = self.on_human_verification
                 if callback is None or not callback(
                     docket,
-                    lambda: self._manual_verification_complete(page, docket),
+                    self._verification_watchdog(
+                        page, lambda: self._manual_verification_complete(page, docket)
+                    ),
                 ):
                     raise HumanVerificationRequired()
                 logger.info("Verification completed — resuming...")
@@ -1334,7 +1428,9 @@ class NYAD2Adapter(CourtAdapter):
             callback = self.on_human_verification
             if callback is None or not callback(
                 docket,
-                lambda: self._manual_verification_complete(page, docket),
+                self._verification_watchdog(
+                    page, lambda: self._manual_verification_complete(page, docket)
+                ),
             ):
                 raise HumanVerificationRequired()
             logger.info("Verification completed — resuming...")

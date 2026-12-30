@@ -120,23 +120,47 @@ def get_file_logger(logger_name: str = FILE_LOGGER_NAME) -> logging.Logger:
     return logging.getLogger(logger_name)
 
 
+def _safe_mkdir(path: Path, label: str) -> None:
+    """Create *path* if possible; if the path includes a nonexistent drive
+    (e.g. A:\\ on a machine without that drive), fall back to the default
+    data root next to the running exe / project root so the app never crashes
+    at startup because of a foreign-config path."""
+    try:
+        path.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        # The configured path is unusable (e.g. A:\ drive on a different PC).
+        # Fall back to the app's own data root so startup can proceed.
+        fallback = default_data_root() / label
+        fallback.parent.mkdir(parents=True, exist_ok=True)
+        fallback.mkdir(parents=True, exist_ok=True)
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.warning(
+            "Configured %s path %s is unusable (%s); falling back to %s",
+            label,
+            path,
+            exc,
+            fallback,
+        )
+
+
 def ensure_dirs(config: dict[str, Any]) -> dict[str, Path]:
     """Create and return all collection, state, source PDF, and screenshot folders."""
     output_dir = resolve_output_dir(config)
     log_dir = resolve_log_dir(config)
+    data_root = default_data_root()
     paths = {
         "output_dir": output_dir,
         "log_dir": log_dir,
         "state_dir": log_dir / "state",
         "screenshots_dir": log_dir / "screenshots",
     }
-    for folder in paths.values():
-        if folder == output_dir:
-            # The brief download folder (Manual Collect Download\New York by
-            # default) is created lazily — only right before a PDF is saved in
-            # the download flow — never at startup, Connect, or tab init.
-            continue
-        folder.mkdir(parents=True, exist_ok=True)
+    # Use the data-root‐based defaults as compile‑time fallbacks so that
+    # a configured absolute path like A:\… never causes a hard crash.
+    _safe_mkdir(paths["log_dir"], "log_dir")
+    _safe_mkdir(paths["state_dir"], "state_dir")
+    _safe_mkdir(paths["screenshots_dir"], "screenshots_dir")
+    # output_dir is created lazily in the download flow; do NOT mkdir it here.
     return paths
 
 
