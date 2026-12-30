@@ -1,0 +1,15 @@
+{
+  "generated_at": "2026-12-30T20:13:32.785028",
+  "scan_root": "D:/Projects/bpm_court_autoscan",
+  "total_files": 160,
+  "code_files": 113,
+  "document_files": 39,
+  "paper_files": 6,
+  "image_files": 2,
+  "semantic_extraction": "inline (host agent)",
+  "ast_nodes": 2522,
+  "semantic_nodes": 210,
+  "total_nodes": 2785,
+  "total_edges": 6575,
+  "communities": 154
+}

@@ -78,6 +78,12 @@ TARGET_DOCUMENTS: tuple[tuple[tuple[re.Pattern[str], ...], str], ...] = (
     ((re.compile(r"\bSUPPLEMENTAL\b"), re.compile(r"\bBRIEF\b")),
      "SupplementalBrief"),
     ((re.compile(r"\bANDERS\b"), re.compile(r"\bBRIEF\b")), "AndersBrief"),
+    ((re.compile(r"\bINTERVENOR\b"), re.compile(r"\bBRIEF\b")),
+     "IntervenorBrief"),
+    # LETTER BRIEF is allowed ONLY as this exact phrase — the negative
+    # exclusion check (``_find_negative_exclusion``) rejects bare "LETTER"
+    # titles before any target matching runs.
+    ((re.compile(r"\bLETTER\s+BRIEF\b"),), "LetterBrief"),
     ((re.compile(r"\b(?:APPELLEE|RESPONDENT)\b"), re.compile(r"\bBRIEF\b")),
      "AppelleeBrief"),
     ((re.compile(r"\b(?:APPELLANT|PETITIONER)\b"), re.compile(r"\bBRIEF\b")),
@@ -98,6 +104,10 @@ TARGET_DOCUMENTS: tuple[tuple[tuple[re.Pattern[str], ...], str], ...] = (
      "MotionForRehearing"),
     ((re.compile(r"\b(?:MOTION|APPLICATION)\s+FOR\s+REVIEW\b"),),
      "MotionForReview"),
+    # -- OHIO SUPREME SPECIALS (most specific first) --
+    ((re.compile(r"\bMEMORANDUM\s+IN\s+SUPPORT\s+OF\s+JURISDICTION\b"),),
+     "MemorandumInSupportOfJurisdiction"),
+    ((re.compile(r"\bMEMORANDUM\s+IN\s+RESPONSE\b"),), "MemorandumInResponse"),
 )
 
 # The generic BRIEF rule matches ONLY when the title STARTS with one of
@@ -124,6 +134,101 @@ _STRICT_EXCLUDED_DT_PREFIXES: tuple[str, ...] = (
     "MAGISTRATE", "MANDATE", "SHOW CAUSE",
 )
 
+# -- BPM Job Aid negative exclusions ----------------------------------------
+# Checked BEFORE any target word is matched: if the title contains any of
+# these tokens the entry is skipped, even when it also contains "BRIEF" /
+# "PETITION" / "MOTION" (e.g. "MOTION FOR EXTENSION OF TIME TO FILE APPELLANT
+# BRIEF"). Each entry is (log-token, compiled word-boundary pattern).
+# Special case: LETTER is excluded UNLESS the title is literally "LETTER
+# BRIEF" (handled in ``_find_negative_exclusion``).
+_NEGATIVE_EXCLUSIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    # Court actions / non-targets
+    ("ORDER", re.compile(r"\bORDER\b")),
+    ("DECISION", re.compile(r"\bDECISION\b")),
+    ("JUDGMENT", re.compile(r"\bJUDGMENT\b")),
+    ("OPINION", re.compile(r"\bOPINION\b")),
+    ("ENTRY", re.compile(r"\bENTRY\b")),
+    ("NOTICE", re.compile(r"\bNOTICE\b")),
+    ("CERTIFICATE", re.compile(r"\bCERTIFICATE\b")),
+    ("DECLARATION", re.compile(r"\bDECLARATION\b")),
+    ("APPENDIX", re.compile(r"\bAPPENDIX\b")),
+    ("EXHIBIT", re.compile(r"\bEXHIBIT\b")),
+    ("TRANSCRIPT", re.compile(r"\bTRANSCRIPT\b")),
+    ("REPORT", re.compile(r"\bREPORT\b")),
+    ("REQUEST", re.compile(r"\bREQUEST\b")),
+    ("CORRESPONDENCE", re.compile(r"\bCORRESPONDENCE\b")),
+    # LETTER handled specially (allowed as "LETTER BRIEF")
+    ("ENVELOPE", re.compile(r"\bENVELOPE\b")),
+    ("DOCKET STATEMENT", re.compile(r"\bDOCKET\s+STATEMENT\b")),
+    ("BRIEFING SCHEDULE", re.compile(r"\bBRIEFING\s+SCHEDULE\b")),
+    ("TRANSMITTAL", re.compile(r"\bTRANSMITTAL\b")),
+    # Wrong motions / pleadings
+    ("MOTION TO DISMISS", re.compile(r"\bMOTION\s+TO\s+DISMISS\b")),
+    ("MOTION TO WITHDRAW", re.compile(r"\bMOTION\s+TO\s+WITHDRAW\b")),
+    ("MOTION TO STRIKE", re.compile(r"\bMOTION\s+TO\s+STRIKE\b")),
+    ("MOTION FOR EXTENSION", re.compile(r"\bMOTION\s+FOR\s+EXTENSION\b")),
+    ("EXTENSION OF TIME", re.compile(r"\bEXTENSION\s+OF\s+TIME\b")),
+    ("LEAVE TO FILE", re.compile(r"\bLEAVE\s+TO\s+FILE\b")),
+    ("LEAVE TO APPEAL", re.compile(r"\bLEAVE\s+TO\s+APPEAL\b")),
+    ("TO AMEND", re.compile(r"\bTO\s+AMEND\b")),
+    ("TO EXCEED PAGE", re.compile(r"\bTO\s+EXCEED\s+PAGE\b")),
+    ("TO CONSOLIDATE", re.compile(r"\bTO\s+CONSOLIDATE\b")),
+    ("TO STAY", re.compile(r"\bTO\s+STAY\b")),
+    ("COMPLAINT", re.compile(r"\bCOMPLAINT\b")),
+    ("ANSWER BRIEF TO COMPLAINT",
+     re.compile(r"\bANSWER\s+BRIEF\s+TO\s+COMPLAINT\b")),
+    ("REPLY BRIEF TO MOTION TO DISMISS",
+     re.compile(r"\bREPLY\s+BRIEF\s+TO\s+MOTION\s+TO\s+DISMISS\b")),
+    # Responses / oppositions to motions
+    ("MEMORANDUM IN OPPOSITION",
+     re.compile(r"\bMEMORANDUM\s+IN\s+OPPOSITION\b")),
+    ("RESPONSE TO", re.compile(r"\bRESPONSE\s+TO\b")),
+    ("OPPOSITION TO", re.compile(r"\bOPPOSITION\s+TO\b")),
+    ("OBJECTION TO", re.compile(r"\bOBJECTION\s+TO\b")),
+    ("CONTRA", re.compile(r"\bCONTRA\b")),
+    # Superseded / stricken / sealed entries
+    ("STRICKEN", re.compile(r"\bSTRICKEN\b")),
+    ("SEALED", re.compile(r"\bSEALED\b")),
+    ("WITHDRAWN", re.compile(r"\bWITHDRAWN\b")),
+    ("REJECTED", re.compile(r"\bREJECTED\b")),
+    ("DUPLICATE", re.compile(r"\bDUPLICATE\b")),
+)
+
+_LETTER_PATTERN = re.compile(r"\bLETTER\b")
+_LETTER_BRIEF_PATTERN = re.compile(r"\bLETTER\s+BRIEF\b")
+
+
+def _find_negative_exclusion(text: str) -> str | None:
+    """Return the first negative-exclusion token found in *text*, else None.
+
+    Uppercase word-boundary matching against ``_NEGATIVE_EXCLUSIONS``.
+    ``LETTER`` is excluded UNLESS the title is literally "LETTER BRIEF".
+    The returned token is used for ``[SKIP: excluded 'TOKEN']`` logging.
+    """
+    t = " ".join((text or "").upper().split())
+    if not t:
+        return None
+    if _LETTER_PATTERN.search(t) and not _LETTER_BRIEF_PATTERN.search(t):
+        return "LETTER"
+    for token, pattern in _NEGATIVE_EXCLUSIONS:
+        if pattern.search(t):
+            return token
+    return None
+
+
+def _ohcoa_filename(case_number: str, doc_label: str) -> str:
+    """Build the Job Aid filename ``OHCoa_{case_number}_{DocType}.pdf``.
+
+    The DocType is normalized to remove ALL spaces, so
+    ``("30766", "Appellant Reply Brief")`` -> ``OHCoa_30766_AppellantReplyBrief.pdf``.
+    A non-numeric case number (e.g. ``CA30766``) is reduced to its digits; if
+    no digits exist, its alphanumeric characters are kept.
+    """
+    digits = re.sub(r"\D", "", str(case_number or ""))
+    case_part = digits or re.sub(r"[^0-9A-Za-z]", "", str(case_number or ""))
+    doc = re.sub(r"[^0-9A-Za-z]", "", str(doc_label or ""))
+    return f"OHCoa_{case_part}_{doc}.pdf"
+
 
 def _extract_year_from_file_date(file_date: str) -> str:
     """Extract a 4-digit year from a File Date string (e.g., "3/23/2001" -> "2001").
@@ -145,23 +250,36 @@ def _classify_target_document(
 
     Returns the naming-convention label, or None (SKIP).
 
-    1. If ``doc_type_line`` itself starts with a strict court-action prefix
+    1. STRICT negative-exclusion check FIRST (BPM Job Aid): if the headline
+       or the Document Type line contains any excluded token (ORDER, NOTICE,
+       EXTENSION OF TIME, MEMORANDUM IN OPPOSITION, STRICKEN, ...), skip
+       immediately — even when the title also contains "BRIEF", "PETITION",
+       or "MOTION". Exception: "LETTER BRIEF" is an allowed target.
+    2. If ``doc_type_line`` itself starts with a strict court-action prefix
        (ORDER / JUDGMENT / DECISION / OPINION / MAGISTRATE / MANDATE /
        SHOW CAUSE), skip immediately.
-    2. Otherwise inspect ``headline`` then ``doc_type_line`` separately:
+    3. Otherwise inspect ``headline`` then ``doc_type_line`` separately:
        - Skip any candidate that *starts with* an excluded administrative
          prefix (so a real motion/petition whose text mentions "ORDER" or
          "DECISION" is NOT falsely dropped).
        - Match against ``TARGET_DOCUMENTS`` (most specific first).
        - Fall back to generic ``Brief`` only with an approved prefix.
-    3. Anything else → None (SKIP).
+    4. Anything else → None (SKIP).
     """
     dt = " ".join((doc_type_line or "").upper().split())
     hl = " ".join((headline or "").upper().split())
     if not dt and not hl:
         return None
 
-    # 1. If the Document Type line itself is explicitly an Order/Decision, skip.
+    # 1. STRICT negative-exclusion check BEFORE any target matching: a title
+    #    containing an excluded token ("MOTION FOR EXTENSION OF TIME TO FILE
+    #    APPELLANT BRIEF", "NOTICE OF FILING SUPPLEMENTAL BRIEF", ...) is
+    #    never a target, no matter which target words it also contains.
+    for candidate in (hl, dt):
+        if candidate and _find_negative_exclusion(candidate) is not None:
+            return None
+
+    # 2. If the Document Type line itself is explicitly an Order/Decision, skip.
     if dt and any(dt.startswith(p) for p in _STRICT_EXCLUDED_DT_PREFIXES):
         return None
 
@@ -628,7 +746,7 @@ def _sweep_numeric_pdfs(
                 "document label matched for this case — rename manually")
         return renamed
     for p in candidates:
-        target = _unique_target(out, f"OHCoa_{case_num}_{last_label}.pdf")
+        target = _unique_target(out, _ohcoa_filename(case_num, last_label))
         err = _rename_with_retry(p, target)
         if err is None and target.resolve().exists() and not p.resolve().exists():
             log(f"[RENAME_OK] {p.name} -> {target.name}")
@@ -717,7 +835,7 @@ def _download_entry(
     if doc_label and case_num:
         new_label = _refine_label_from_pdf(completed, doc_label, log)
         if new_label != doc_label:
-            filename = f"OHCoa_{case_num}_{new_label}.pdf"
+            filename = _ohcoa_filename(case_num, new_label)
             doc_label = new_label
     # Never overwrite: an existing target name gets a ``_2``/``_3`` suffix.
     target = _unique_target(out, filename)
@@ -1397,8 +1515,15 @@ def _collect_target_documents(
         doc_type_line, headline = _extract_entry_title(text)
         label = _classify_target_document(doc_type_line, headline)
         if label is None:
-            log(f"[SKIP] doc_type='{doc_type_line}' headline='{headline}' "
-                f"(not in TARGET_DOCUMENTS)")
+            excl = _find_negative_exclusion(headline) or (
+                _find_negative_exclusion(doc_type_line)
+            )
+            if excl:
+                log(f"[SKIP: excluded '{excl}'] doc_type='{doc_type_line}' "
+                    f"headline='{headline}'")
+            else:
+                log(f"[SKIP] doc_type='{doc_type_line}' headline='{headline}' "
+                    f"(not in TARGET_DOCUMENTS)")
             continue
         log(f"[MATCH] doc_type='{doc_type_line}' headline='{headline}' "
             f"-> label='{label}'")
@@ -1490,16 +1615,17 @@ def _verify_pdf_page1(
     cookies, nothing saved to disk, nothing added to Chrome Download
     History), extracts page-1 text with pypdf, and checks the title section.
 
-    Returns True when the DOWNLOAD click may proceed:
-      * page 1 confirms a target document (or has no excluded order/notice
-        header), OR
+    Page-1 checks (BPM Job Aid, strict — NO auto-pass on keywords):
+      * "CONTENTS OF APPENDIX" anywhere on page 1 → reject.
+      * The first 6 non-empty lines (uppercased) run through the SAME
+        negative-exclusion check as docket classification → reject on match.
+      * The PDF must have substantive content (more than a 1-page notice /
+        cover sheet) AND a court/case caption before returning True.
+      * The mere presence of "BRIEF" / "PETITION" / "MOTION" in the title
+        does NOT pass verification by itself.
       * page 1 is a scanned image with no text (falls back to the strict
-        docket-text check), OR
-      * the preview could not be fetched/parsed (never blocks a download
-        on a recon failure — logged).
-    Returns False (skip the DOWNLOAD click) when page 1 clearly shows an
-    excluded order/notice header such as "SHOW CAUSE ORDER" or
-    "FAILURE TO FILE BRIEF".
+        docket-text check), OR the preview could not be fetched/parsed
+        (never blocks a download on a recon failure — logged) → True.
     """
     view = entry.get("view")
     if view is None:
@@ -1538,25 +1664,54 @@ def _verify_pdf_page1(
     if not page1.strip():
         log("page 1 scanned/no text — falling back to docket text")
         return True
-    # Title section: the first few non-empty lines of page 1.
-    lines = [ln.strip() for ln in page1.splitlines() if ln.strip()][:4]
+    page1_upper = page1.upper()
+    # 1. "CONTENTS OF APPENDIX" on page 1 → reject immediately.
+    if "CONTENTS OF APPENDIX" in page1_upper:
+        log("[SKIP: excluded 'CONTENTS OF APPENDIX'] PDF page 1")
+        return False
+    # 2. Title section: the first 6 non-empty lines, uppercased.
+    lines = [ln.strip() for ln in page1.splitlines() if ln.strip()][:6]
     title = " ".join(" ".join(lines).upper().split())
-    # Check TARGET_DOCUMENTS first so a real filing like
-    # "MOTION FOR RECONSIDERATION OF ORDER" is NOT falsely rejected.
-    for patterns, _label in TARGET_DOCUMENTS:
-        if all(p.search(title) for p in patterns):
-            return True
-    # Reject pages whose title starts with an excluded court-action prefix.
-    if any(title.startswith(p) for p in _EXCLUDED_DOC_TYPE_PREFIXES):
-        log("Skipped: PDF page 1 title is an excluded order/notice")
+    # 3. Same negative-exclusion check as docket classification — BEFORE
+    #    any target approval.
+    excl = _find_negative_exclusion(title)
+    if excl:
+        log(f"[SKIP: excluded '{excl}'] PDF page 1 title")
         return False
-    if title and _classify_target_document("", title) is None and not any(
-        k in title for k in ("BRIEF", "PETITION", "MOTION")
-    ):
-        # Page-1 title doesn't look like any target document either.
-        log("Skipped: PDF page 1 title is an excluded order/notice")
+    # 4. Substantive content: a 1-page notice/cover sheet is not enough —
+    #    require either multiple pages or a text volume a real filing has.
+    page_count = _pdf_page_count(body)
+    text_volume = len(page1.strip())
+    substantive = (page_count > 1) or (text_volume >= 600)
+    if not substantive:
+        log(f"Skipped: PDF page 1 is a 1-page notice/cover sheet "
+            f"({page_count} page(s), {text_volume} chars) — not a filing")
         return False
+    # 5. Court/case caption required: an Ohio case number (CA/CV/CR + digits,
+    #    or a bare 4–6 digit number) or a court identifier on page 1.
+    has_caption = bool(
+        re.search(r"\b(?:CA|CV|CR|OA)\s?\d{3,6}\b", title)
+        or re.search(r"\b\d{4,6}\b", title)
+        or re.search(r"\b(?:COURT|COUNTY|DISTRICT|OHIO|APPELLATE)\b", title)
+    )
+    if not has_caption:
+        log("Skipped: PDF page 1 has no court/case caption")
+        return False
+    # NOTE: no auto-pass here — "BRIEF" / "PETITION" / "MOTION" in the title
+    # is NOT sufficient on its own; the checks above must all pass.
     return True
+
+
+def _pdf_page_count(pdf_bytes: bytes) -> int:
+    """Return the page count of a PDF, or 0 when it cannot be parsed."""
+    try:
+        from io import BytesIO
+
+        import pypdf  # lazy: keeps this module importable without pypdf
+
+        return len(pypdf.PdfReader(BytesIO(pdf_bytes)).pages)
+    except Exception:  # noqa: BLE001 - corrupt/encrypted PDF
+        return 0
 
 
 def _save_from_viewer_page(
@@ -1935,7 +2090,7 @@ def download_montgomery_briefs(
                     if stop():
                         break
                     doc_label = entry["kind"]
-                    filename = f"OHCoa_{case_num}_{doc_label}.pdf"
+                    filename = _ohcoa_filename(case_num, doc_label)
                     if filename in case_baseline:
                         # Existed BEFORE this run: never overwrite — record
                         # the existing file's name and skip.

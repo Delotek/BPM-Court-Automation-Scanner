@@ -287,9 +287,12 @@ def _format_case_number(raw_case_no: str, county: str) -> str:
     first = re.split(r"[;&,]", raw)[0].strip()
     c = (county or "").strip().lower()
 
-    # Montgomery County often lists bare numbers on the site (e.g., "30766" -> "CA30766")
-    if "montgomery" in c and first.isdigit():
-        return f"CA{int(first)}"
+    # Montgomery County: only prefix bare numbers (e.g., "30710" -> "CA30710").
+    # Leave already-formatted values (e.g., "2002-CA-11", "2000-CV-1598") as-is.
+    if "montgomery" in c:
+        if first.isdigit():
+            return f"CA{int(first)}"
+        return raw
 
     # Match optional year (2 or 4 digits) + optional separator + CA + optional separator + number
     m = re.match(
@@ -317,15 +320,13 @@ def _format_case_number(raw_case_no: str, county: str) -> str:
     if "champaign" in c and yyyy:
         return f"{yyyy} CA {num_int:05d}"
     if "clark" in c and yy:
-        return f"{yy}CA{num_int:04d}"
+        return f"{yy}CA{num_int:05d}"
     if "darke" in c and yy:
         return f"{yy}CA{num_int:05d}"
     if "greene" in c and yyyy:
         return f"{yyyy} CA {num_int:04d}"
     if "miami" in c and yyyy:
         return f"{yyyy} COURT OF APPEALS {num_int}"
-    if "montgomery" in c:
-        return f"CA{num_int}"
 
     return raw
 
@@ -485,9 +486,9 @@ class Oh2ndCollectPanel(QWidget):
         left_layout.addWidget(progress_card)
 
         self.docket_table = self._build_table(
-            ["#", "County", "Case No.", "Case Caption", "Case Format", "Posted"]
+            ["#", "County", "Case No.", "Case Caption", "Posted"]
         )
-        self.docket_table.setColumnWidth(0, 38)
+        self.docket_table.setColumnWidth(0, 52)
         left_layout.addWidget(self.docket_table, 1)
 
         # ── RIGHT PANEL: Collected Court Records ───────────────────────
@@ -504,34 +505,32 @@ class Oh2ndCollectPanel(QWidget):
         toolbar = QHBoxLayout()
         toolbar.setSpacing(8)
         self.search_box = QLineEdit()
-        self.search_box.setPlaceholderText("Search case #, caption, summary, judge, or county...")
+        self.search_box.setPlaceholderText("Search case #, caption, county, or filed date...")
         self.search_box.setClearButtonEnabled(True)
         self.search_box.textChanged.connect(self._apply_search)
         toolbar.addWidget(self.search_box, 1)
 
-        self.open_pdfs_btn = QPushButton("Open PDFs")
-        self.open_pdfs_btn.setObjectName("PrimaryButton")
-        self.open_pdfs_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.open_pdfs_btn.clicked.connect(self._open_selected_pdf)
+        self.open_folder_btn = QPushButton("Open Folder")
+        self.open_folder_btn.setObjectName("PrimaryButton")
+        self.open_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.open_folder_btn.clicked.connect(self.open_output_folder)
 
         self.export_excel_btn = QPushButton("Export to Excel")
         self.export_excel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.export_excel_btn.clicked.connect(self._export_to_excel)
 
-        self.mark_btn = QPushButton("Mark / Unmark")
-        self.mark_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-
         self.copy_btn = QPushButton("Copy Case #")
         self.copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.copy_btn.clicked.connect(self._copy_case_no)
 
-        for b in (self.open_pdfs_btn, self.export_excel_btn, self.mark_btn, self.copy_btn):
+        for b in (self.open_folder_btn, self.export_excel_btn, self.copy_btn):
             toolbar.addWidget(b)
         right_layout.addLayout(toolbar)
 
         self.matched_table = self._build_table(
-            ["Case No.", "Case Caption", "Summary / Topics", "Judge", "County", "Posted"]
+            ["#", "County", "Case No.", "Case Caption", "Filed Date", "Docs No."]
         )
+        self.matched_table.setColumnWidth(0, 52)
         self.matched_table.itemSelectionChanged.connect(self._on_select)
         right_layout.addWidget(self.matched_table, 1)
 
@@ -549,6 +548,7 @@ class Oh2ndCollectPanel(QWidget):
     def _build_table(self, headers: list[str]) -> QTableWidget:
         table = QTableWidget(0, len(headers))
         table.setHorizontalHeaderLabels(headers)
+        table.setSortingEnabled(False)  # Keep exact source order from supremecourt.ohio.gov
         table.setAlternatingRowColors(True)
         table.setShowGrid(False)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -677,7 +677,7 @@ class Oh2ndCollectPanel(QWidget):
             return
 
         # Read rows directly from the docket table:
-        # County=col 1, Case No.=col 2, Case Caption=col 3, Case Format=col 4.
+        # #=col 0, County=col 1, Case No.=col 2, Case Caption=col 3, Posted=col 4.
         cases: list[dict[str, str]] = []
         for row in range(self.docket_table.rowCount()):
             def _cell(col: int) -> str:
@@ -687,12 +687,13 @@ class Oh2ndCollectPanel(QWidget):
             county = _cell(1)
             if "montgomery" not in county.lower():
                 continue
+            case_no = _cell(2)
             cases.append(
                 {
                     "county": county,
-                    "case_no": _cell(2),
+                    "case_no": case_no,
                     "case_caption": _cell(3),
-                    "case_format": _cell(4),
+                    "case_format": _format_case_number(case_no, county),
                 }
             )
 
@@ -760,13 +761,13 @@ class Oh2ndCollectPanel(QWidget):
         self._set_busy(False)
         self._stop_load_spinner()
 
-        self._rows = res or []
-        self._append_matched_rows(self._rows)
-        self._populate_docket_preview(self._rows)
-        self._apply_search(self.search_box.text())
+        # Load populates ONLY the left table (docket_table).
+        # The right table (matched_table) is populated only after scanning/downloading.
+        loaded_rows = list(res or [])
+        self._populate_docket_preview(loaded_rows)
 
-        self.summary_strip.setText(f"Retrieved {len(self._rows)} cases")
-        self.progress_label.setText(f"Scan Progress: complete ({len(self._rows)} rows)")
+        self.summary_strip.setText(f"Loaded {len(loaded_rows)} cases")
+        self.progress_label.setText(f"Scan Progress: ready ({len(loaded_rows)} rows)")
 
     def _append_matched_row(self, row_dict: dict[str, str]) -> None:
         """Append a row dict, stamping date_collected if not already present."""
@@ -789,8 +790,6 @@ class Oh2ndCollectPanel(QWidget):
                 for r in self._rows
                 if q in r.get("case_no", "").lower()
                 or q in r.get("case_caption", "").lower()
-                or q in r.get("summary", "").lower()
-                or q in r.get("judge", "").lower()
                 or q in r.get("county", "").lower()
                 or q in r.get("posted_date", "").lower()
             ]
@@ -805,28 +804,35 @@ class Oh2ndCollectPanel(QWidget):
             num_item = QTableWidgetItem(str(idx))
             num_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
 
-            case_no = r.get("case_no", "")
-            county = r.get("county", "")
-            case_format = _format_case_number(case_no, county)
-
             self.docket_table.setItem(row, 0, num_item)
-            self.docket_table.setItem(row, 1, QTableWidgetItem(county))
-            self.docket_table.setItem(row, 2, QTableWidgetItem(case_no))
+            self.docket_table.setItem(row, 1, QTableWidgetItem(r.get("county", "")))
+            self.docket_table.setItem(row, 2, QTableWidgetItem(r.get("case_no", "")))
             self.docket_table.setItem(row, 3, QTableWidgetItem(r.get("case_caption", "")))
-            self.docket_table.setItem(row, 4, QTableWidgetItem(case_format))
-            self.docket_table.setItem(row, 5, QTableWidgetItem(r.get("posted_date", "")))
+            self.docket_table.setItem(row, 4, QTableWidgetItem(r.get("posted_date", "")))
 
     def _populate(self, table: QTableWidget, rows: list[dict[str, str]]) -> None:
         table.setRowCount(0)
-        for r in rows:
+        for idx, r in enumerate(rows, start=1):
             row = table.rowCount()
             table.insertRow(row)
-            table.setItem(row, 0, QTableWidgetItem(r.get("case_no", "")))
-            table.setItem(row, 1, QTableWidgetItem(r.get("case_caption", "")))
-            table.setItem(row, 2, QTableWidgetItem(r.get("summary", "")))
-            table.setItem(row, 3, QTableWidgetItem(r.get("judge", "")))
-            table.setItem(row, 4, QTableWidgetItem(r.get("county", "")))
-            table.setItem(row, 5, QTableWidgetItem(r.get("posted_date", "")))
+
+            num_item = QTableWidgetItem(str(idx))
+            num_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            county = r.get("county", "")
+            raw_case_no = r.get("case_no", "")
+            search_case_no = _format_case_number(raw_case_no, county)
+
+            docs_count = str(len(r.get("downloaded_docs", []) or []))
+            docs_item = QTableWidgetItem(docs_count)
+            docs_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+
+            table.setItem(row, 0, num_item)
+            table.setItem(row, 1, QTableWidgetItem(county))
+            table.setItem(row, 2, QTableWidgetItem(search_case_no))
+            table.setItem(row, 3, QTableWidgetItem(r.get("case_caption", "")))
+            table.setItem(row, 4, QTableWidgetItem(r.get("posted_date", "")))
+            table.setItem(row, 5, docs_item)
 
     def _on_select(self) -> None:
         row = self.matched_table.currentRow()
@@ -842,7 +848,9 @@ class Oh2ndCollectPanel(QWidget):
         row = self.matched_table.currentRow()
         if row < 0 or row >= len(self._filtered_rows):
             return
-        QApplication.clipboard().setText(self._filtered_rows[row].get("case_no", ""))
+        r = self._filtered_rows[row]
+        formatted = _format_case_number(r.get("case_no", ""), r.get("county", ""))
+        QApplication.clipboard().setText(formatted)
 
     def _open_selected_pdf(self) -> None:
         row = self.matched_table.currentRow()
@@ -995,7 +1003,10 @@ class Oh2ndCollectPanel(QWidget):
         return True
 
     def open_output_folder(self) -> None:
-        pass
+        out_cfg = (self.config or {}).get("output", {})
+        out_dir = Path(out_cfg.get("dir") or default_output_dir())
+        out_dir.mkdir(parents=True, exist_ok=True)
+        QDesktopServices.openUrl(QUrl.fromLocalFile(str(out_dir)))
 
     def _export_to_excel(self) -> None:
         """Export collected cases to a styled .xlsx workbook using openpyxl."""

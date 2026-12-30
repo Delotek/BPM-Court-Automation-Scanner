@@ -1,0 +1,180 @@
+Based on **`BPM Job Aid Documentation.pdf`**, **`Ohio Court of Appeals 2nd District.doc`**, and **`NY Supreme - 2nd Dept Manual Download Job Aid.docx`**, here are the exact rules for accurately identifying which PDFs to download and how to include the document title in the filename.
+
+---
+
+### 1. Exact Documents to Download (Include List)
+
+Only collect documents matching these three categories, and **only** from the **Supreme Court** or **Court of Appeals** (not Trial Courts):
+
+* **Briefs** (all kinds): Appellant/Petitioner Brief (including Pro se), Appellee/Respondent Brief, Reply Brief (Rebuttal), Amicus Brief, Intervenor Brief, Supplemental Brief, Cross-Appellant Brief, Anders Brief, Letter Brief.
+
+
+* **Pleadings:** Petition for Review, Petition for Rehearing, Petition for Writ of Mandamus, Petition for Writ of Certiorari, Petition for Writ of Habeas Corpus.
+
+
+* **Motions:** Motion for Rehearing, Motion for Review, Motion for Reconsideration.
+
+
+* **Jurisdiction-specific special types:**
+* *Hawaii Supreme:* Application For Writ of Certiorari; Response To Petitioner/Appellant's Application for Writ of Certiorari
+* *Ohio Supreme:* Memorandum InResponse; Memorandum In Support of Jurisdiction
+* *Indiana Supreme:* Response To Petition to Transfer
+
+
+
+
+
+---
+
+### 2. Strict Rules for What to EXCLUDE (Accuracy Filters)
+
+Your scraper/classifier should reject a PDF or docket entry if it matches any of these conditions from the Job Aid:
+
+* **Wrong document types:** Anything not in the list above, specifically: notices, orders/judgments, opinions, certificates, declarations, appendix/exhibits, requests, reports, motion to dismiss, motion to withdraw counsel, motion for application for leave to appeal, complaints, reply brief to complaints, reply brief to motion to dismiss, or appellant answer brief to complaints.
+
+
+* **Appendix-only PDFs:** If `"Contents of Appendix"` appears on page 1, automatically exclude it.
+
+
+* **Non-substantive or incomplete PDFs:** Too short, missing a statement of case/argument/conclusion, no case citations, joinder briefs, or missing pages.
+
+
+* **Superseded / amended versions:** Only collect the **latest amended version** and exclude older versions.
+
+
+* **Missing required metadata:** Inside the document's **content** (not just on the clerk stamp), these 4 elements must appear: **Docket Number, Court Name, Party Names/Case Name, and Document Title** (plus **Document Date/Filed Date**, which can fall back to the stamp or court website).
+
+
+* **Sensitive/excluded content:** Adoption or termination of parental rights cases, juvenile delinquency, medical records/Westlaw attachments, sealed/stricken documents, illegible/handwritten scans, unredacted sensitive IDs (SSN, TIN, SID, bank accounts, driver's license), or victim/minor full names in sexual assault cases (in Georgia, victim name or initials in *any* criminal case).
+
+
+* **Duplicates:** Already published on Lexis Advance or already listed in the BPM Duplicate Checking Excel sheet.
+
+
+
+---
+
+### 3. How to Format the Filename with the Document Title
+
+The Job Aid specifies **no spaces** (and generally no dashes inside the title) in the standardized naming convention, with **specific exceptions by state**:
+
+| Jurisdiction / Court | Naming Convention Pattern | Exact Examples from the Job Aid |
+| --- | --- | --- |
+| **Ohio (2nd Dist. COA)** | `OHCoa_[CaseNumber]_[DocType]` | `OHCoa_2026-CA-7_AppellantBrief`, `OHCoa_2026-CA-7_AppelleeBrief`, `OHCoa_2026-CA-7_AppellantReplyBrief`, `OHCoa_30766_AppellantBrief`, `OHCoa_30766_AppelleeBrief`
+
+ |
+| **Illinois (Supreme Court)** | `ILSup[DocketNumber][DocType]` | `ILSup126682AppellantBrief`
+
+ |
+| **Nevada (COA / Sup. Ct.)** | `[CourtCode]_[DocketNumber]_[DocType]` | `NVCoa_90004-COA_AppellantsOpeningBrief`, `NVSup_91615_AppellantsOpeningBrief`
+
+ |
+| **Oklahoma (SC / COA)** | `[CourtCode]_[DocketNumber]_[DocType]` | `OKSC_119184_Appellant'sBrief`, `OKSC_DF-122379_Appellant'sBrief`, `OKCoa_F-2024-328_Appellant'sBrief`
+
+ |
+| **Kentucky (SC / COA)** | `[CourtCode]_[DocketNumber]_[DocType]` | `KYCOA_2023-SC-1005_AmicusBrief` (use `KYSUP` for Supreme Court, `KYCOA` for Court of Appeals)
+
+ |
+| **Massachusetts (COA / SC)** | `[DocketNoNoDashes][DocType]` | `2023P0431AppellantBrief`, `2024P0331AppelleeBrief`, `C-13437AppellantBrief`
+
+ |
+| **NY Court of Appeals** | `NYCOA[APLNumberNoDashes][ShortDocCode]` | `NYCOA201700115OB` *(No spaces or dashes; add a number/letter suffix if there are duplicate briefs of the same type)*
+
+ |
+| **NY Appellate Div. 2nd Dept & Missouri** | **Do NOT rename** | Leave the default filename exactly as downloaded.
+
+ |
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+ You have two straightforward ways to implement those Job Aid rules in your project: **give Claude Code a single implementation prompt** to update `montgomery_download.py` directly, or **drop the rules into a shared module** so every court scraper can reuse the exact same accuracy filters and filename formatting.
+
+Since you're already in `montgomery_download.py`, start with the prompt below to wire the rules in cleanly and verify them immediately.
+
+---
+
+### Option 1: Ready-to-paste prompt for Claude Code
+
+Paste this into Claude Code to update your document classifier, PDF page-1 checks, and filename formatter in one pass:
+
+```text
+Update `bpm_court_autoscan\courts\Ohio\county\montgomery_download.py` to enforce the exact BPM Job Aid rules for document selection, PDF verification, and filename formatting. Do NOT touch Playwright, CDP, navigation, or download waiting logic.
+
+1. DOCUMENT SELECTION (`_classify_target_document`):
+   - Keep ONLY these allowed targets:
+     * BRIEFS: All kinds of Briefs (Appellant/Petitioner Brief, Appellee/Respondent Brief, Appellant Reply Brief, Appellee Reply Brief, Amicus Brief, Cross-Appellant Brief, Intervenor Brief, Supplemental Brief, Anders Brief, Letter Brief)
+     * PLEADINGS: Petition for Review, Petition for Rehearing, Petition for Writ of Mandamus, Petition for Writ of Certiorari, Petition for Writ of Habeas Corpus
+     * MOTIONS: Motion for Rehearing, Motion for Review, Motion for Reconsideration
+     * OHIO SUPREME SPECIALS: Memorandum In Response, Memorandum In Support of Jurisdiction
+   - Add a strict NEGATIVE EXCLUSION check BEFORE matching any target word:
+     * Exclude court actions / non-targets: ORDER, DECISION, JUDGMENT, OPINION, ENTRY, NOTICE, CERTIFICATE, DECLARATION, APPENDIX, EXHIBIT, TRANSCRIPT, REPORT, REQUEST, CORRESPONDENCE, LETTER (unless it is literally "LETTER BRIEF"), ENVELOPE, DOCKET STATEMENT, BRIEFING SCHEDULE, TRANSMITTAL
+     * Exclude wrong motions/pleadings: MOTION TO DISMISS, MOTION TO WITHDRAW, MOTION TO STRIKE, MOTION FOR EXTENSION, EXTENSION OF TIME, LEAVE TO FILE, LEAVE TO APPEAL, TO AMEND, TO EXCEED PAGE, TO CONSOLIDATE, TO STAY, COMPLAINT, ANSWER BRIEF TO COMPLAINT, REPLY BRIEF TO MOTION TO DISMISS
+     * Exclude responses/oppositions to motions: MEMORANDUM IN OPPOSITION, RESPONSE TO, OPPOSITION TO, OBJECTION TO, CONTRA
+     * Exclude superseded/stricken/sealed entries: STRICKEN, SEALED, WITHDRAWN, REJECTED, DUPLICATE
+
+2. PDF PAGE-1 VERIFICATION (`_verify_pdf_page1`):
+   - Read the first 6 non-empty lines of PDF page 1 (uppercased).
+   - Reject immediately if `"CONTENTS OF APPENDIX"` appears on page 1.
+   - Run the same negative-exclusion check on those lines BEFORE approving.
+   - Verify the PDF actually has substantive content (not a 1-page notice/cover sheet) and contains the court/case caption before returning True.
+   - Do NOT auto-pass just because the word "BRIEF", "PETITION", or "MOTION" appears in the title.
+
+3. FILENAME FORMATTING:
+   - Normalize downloaded filenames to match the Ohio 2nd District Job Aid pattern with NO spaces in the doc type:
+     `OHCoa_{case_number}_{DocType}.pdf`
+   - Examples:
+     * Appellant Brief -> `OHCoa_30766_AppellantBrief.pdf`
+     * Appellee Brief -> `OHCoa_30766_AppelleeBrief.pdf`
+     * Appellant Reply Brief -> `OHCoa_30766_AppellantReplyBrief.pdf`
+     * Petition for Review -> `OHCoa_30766_PetitionForReview.pdf`
+     * Motion for Rehearing -> `OHCoa_30766_MotionForRehearing.pdf`
+     * Motion for Reconsideration -> `OHCoa_30766_MotionForReconsideration.pdf`
+
+4. VERIFY:
+   - Create/update `tests/test_montgomery_classifier.py` with positive tests for every allowed type and negative tests for Ohio false positives (e.g., "MOTION FOR EXTENSION OF TIME TO FILE APPELLANT BRIEF", "ORDER ON MOTION FOR RECONSIDERATION", "NOTICE OF FILING SUPPLEMENTAL BRIEF", "MEMORANDUM IN OPPOSITION TO MOTION FOR RECONSIDERATION", "CONTENTS OF APPENDIX").
+   - Run the test script and `python -m py_compile bpm_court_autoscan\courts\Ohio\county\montgomery_download.py`.
+
+Report only the changes made, test pass/fail count, and py_compile result.
+
+```
+
+---
+
+### Option 2: How to apply this across all your courts
+
+If you want Champaign, Clark, Darke, Montgomery, and other states to share the exact same accuracy rules instead of duplicating logic in every file:
+
+1. **Create one shared rules module** (for example, `bpm_court_autoscan/core/bpm_rules.py`) containing:
+* `ALLOWED_TARGETS` and `EXCLUDED_PATTERNS`
+* `is_valid_docket_title(title: str) -> Optional[str]` (returns the clean CamelCase `DocType` or `None`)
+* `verify_pdf_page1(pdf_path: Path) -> bool` (checks for `"CONTENTS OF APPENDIX"` and negative exclusions)
+* `format_bpm_filename(court_code: str, docket_no: str, doc_type: str, no_rename: bool = False) -> str`
+
+
+2. **Use a per-court naming config** so courts like NY Appellate Div. 2nd Dept and Missouri automatically skip renaming (`no_rename=True`), while Ohio (`OHCoa_{docket}_{DocType}`), Kentucky (`KYCOA_{docket}_{DocType}`), and others format automatically.
+3. **Log every skipped entry** with the reason (e.g., `[SKIP: excluded keyword 'EXTENSION OF TIME']`), so when you test a real batch you can review skipped/matched lines in seconds and refine any court-specific phrasing.
+
+Once you run the Claude Code prompt on Montgomery, paste a few of its `[MATCH]` or `[SKIP]` log lines from a live run if any edge cases slip through.
