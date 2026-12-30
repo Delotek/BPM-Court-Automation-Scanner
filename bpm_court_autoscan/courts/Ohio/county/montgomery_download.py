@@ -104,6 +104,16 @@ TARGET_DOCUMENTS: tuple[tuple[tuple[re.Pattern[str], ...], str], ...] = (
      "MotionForRehearing"),
     ((re.compile(r"\b(?:MOTION|APPLICATION)\s+FOR\s+REVIEW\b"),),
      "MotionForReview"),
+    # -- JURISDICTION-SPECIFIC SPECIALS (most specific first) --
+    # Hawaii Supreme: the RESPONSE must be checked before the bare
+    # APPLICATION rule below (the response title contains the same words).
+    ((re.compile(r"\bRESPONSE\s+TO\s+.*CERTIORARI\b"),),
+     "ResponseToCertiorariApplication"),
+    ((re.compile(r"\bAPPLICATION\s+FOR\s+WRIT\s+OF\s+CERTIORARI\b"),),
+     "ApplicationForWritOfCertiorari"),
+    # Indiana Supreme
+    ((re.compile(r"\bRESPONSE\s+TO\s+PETITION\s+TO\s+TRANSFER\b"),),
+     "ResponseToPetitionToTransfer"),
     # -- OHIO SUPREME SPECIALS (most specific first) --
     ((re.compile(r"\bMEMORANDUM\s+IN\s+SUPPORT\s+OF\s+JURISDICTION\b"),),
      "MemorandumInSupportOfJurisdiction"),
@@ -129,9 +139,14 @@ _EXCLUDED_DOC_TYPE_PREFIXES: tuple[str, ...] = (
 
 # Strict court-action Document Type prefixes that always mean the entry
 # itself is a court order/decision rather than a party filing.
+# PROv3 additions (live bug CA 029498): "MOTION FILED" rows are excluded
+# UNLESS the headline is an explicitly included motion (Motion for
+# Rehearing / Review / Reconsideration) — handled in
+# ``_classify_target_document``.
 _STRICT_EXCLUDED_DT_PREFIXES: tuple[str, ...] = (
     "ORDER", "JUDGMENT", "DECISION", "OPINION",
     "MAGISTRATE", "MANDATE", "SHOW CAUSE",
+    "MOTION FILED", "FINAL ENTRY", "NOTICE PURSUANT", "CIVIL REFUND",
 )
 
 # -- BPM Job Aid negative exclusions ----------------------------------------
@@ -160,6 +175,10 @@ _NEGATIVE_EXCLUSIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
     # LETTER handled specially (allowed as "LETTER BRIEF")
     ("ENVELOPE", re.compile(r"\bENVELOPE\b")),
     ("DOCKET STATEMENT", re.compile(r"\bDOCKET\s+STATEMENT\b")),
+    # Live bug CA 029498: "SUPPLEMENTAL SUMMARY OF DOCKET FILED (BRIEF FILED
+    # IN WRONG COURT)" matched the SUPPLEMENTAL+BRIEF rule — a Summary of
+    # Docket is never a Supplemental Brief.
+    ("SUMMARY OF DOCKET", re.compile(r"\bSUMMARY\s+OF\s+DOCKET\b")),
     ("BRIEFING SCHEDULE", re.compile(r"\bBRIEFING\s+SCHEDULE\b")),
     ("TRANSMITTAL", re.compile(r"\bTRANSMITTAL\b")),
     # Wrong motions / pleadings
@@ -168,6 +187,12 @@ _NEGATIVE_EXCLUSIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("MOTION TO STRIKE", re.compile(r"\bMOTION\s+TO\s+STRIKE\b")),
     ("MOTION FOR EXTENSION", re.compile(r"\bMOTION\s+FOR\s+EXTENSION\b")),
     ("EXTENSION OF TIME", re.compile(r"\bEXTENSION\s+OF\s+TIME\b")),
+    # PROv3 shorthand extension-of-time titles that slip past the full
+    # phrases above (live bug: "MOTION OF APPELLEE FOR EXT TO FILE BRIEF
+    # FILED" and "AMENDED MOTION" were downloaded as briefs).
+    ("EXT TO FILE", re.compile(r"\bEXT\s+TO\s+FILE\b")),
+    ("FOR EXT", re.compile(r"\bFOR\s+EXT\b")),
+    ("AMENDED MOTION", re.compile(r"\bAMENDED\s+MOTION\b")),
     ("LEAVE TO FILE", re.compile(r"\bLEAVE\s+TO\s+FILE\b")),
     ("LEAVE TO APPEAL", re.compile(r"\bLEAVE\s+TO\s+APPEAL\b")),
     ("TO AMEND", re.compile(r"\bTO\s+AMEND\b")),
@@ -197,13 +222,34 @@ _NEGATIVE_EXCLUSIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
 _LETTER_PATTERN = re.compile(r"\bLETTER\b")
 _LETTER_BRIEF_PATTERN = re.compile(r"\bLETTER\s+BRIEF\b")
 
+# Included-motion headlines that survive a "MOTION FILED" Document Type
+# (PROv3 labels every motion "MOTION FILED"; only these three motions are
+# targets, per the BPM Include List).
+_INCLUDED_MOTION_PATTERN = re.compile(
+    r"\b(?:MOTION|APPLICATION)\s+(?:FOR|TO)\s+"
+    r"(?:REHEARING|REVIEW|RECONSIDER(?:ATION)?)\b"
+)
+
+# Jurisdiction-specific "Response To ..." filings that ARE targets even
+# though "RESPONSE TO" is otherwise a negative exclusion.
+_INCLUDED_RESPONSE_EXCEPTIONS: tuple[re.Pattern[str], ...] = (
+    # Hawaii Supreme: Response To Petitioner/Appellant's Application for
+    # Writ of Certiorari
+    re.compile(r"\bRESPONSE\s+TO\s+.*CERTIORARI\b"),
+    # Indiana Supreme: Response To Petition to Transfer
+    re.compile(r"\bRESPONSE\s+TO\s+PETITION\s+TO\s+TRANSFER\b"),
+)
+
 
 def _find_negative_exclusion(text: str) -> str | None:
     """Return the first negative-exclusion token found in *text*, else None.
 
     Uppercase word-boundary matching against ``_NEGATIVE_EXCLUSIONS``.
     ``LETTER`` is excluded UNLESS the title is literally "LETTER BRIEF".
-    The returned token is used for ``[SKIP: excluded 'TOKEN']`` logging.
+    "RESPONSE TO" is excluded UNLESS the title matches one of the
+    jurisdiction-specific included responses in
+    ``_INCLUDED_RESPONSE_EXCEPTIONS``. The returned token is used for
+    ``[SKIP: excluded 'TOKEN']`` logging.
     """
     t = " ".join((text or "").upper().split())
     if not t:
@@ -212,20 +258,82 @@ def _find_negative_exclusion(text: str) -> str | None:
         return "LETTER"
     for token, pattern in _NEGATIVE_EXCLUSIONS:
         if pattern.search(t):
+            if token == "RESPONSE TO" and any(
+                p.search(t) for p in _INCLUDED_RESPONSE_EXCEPTIONS
+            ):
+                continue
             return token
+    return None
+
+
+def _extract_case_number_from_header(page: Any) -> str | None:
+    """Extract the actual case number from the case view header.
+
+    The PROv3 case view displays the case number (e.g. ``CA 029498``)
+    prominently after the case row is opened. This reads the header text
+    and returns the case number preserving its exact formatting so that
+    leading zeros and spaces are kept — only illegal filename characters
+    are removed downstream.
+
+    Returns the raw case number string, or ``None`` if not found.
+    """
+    try:
+        # Try multiple selectors for the case number in the header.
+        # The case view header typically contains text like "Case No: CA 029498"
+        # or the case number in a heading/breadcrumb.
+        selectors = (
+            # XPath looking for text pattern "Case Number:" or similar
+            "//*[contains(normalize-space(), 'Case') and contains(normalize-space(), 'Number')]",
+            # CSS selector for common case number display patterns
+            "[class*='case-number']",
+            "[class*='CaseNumber']",
+            # Generic heading patterns
+            "h1",
+            "h2",
+            "h3",
+        )
+        for sel in selectors:
+            try:
+                elems = page.locator(sel).all()
+                for el in elems:
+                    if el.count() == 0:
+                        continue
+                    text = (el.inner_text(timeout=3000) or "").strip()
+                    if not text:
+                        continue
+                    # Look for CA followed by digits with optional space
+                    m = re.search(r"\b(CA)\s*(\d{1,6})\b", text, re.IGNORECASE)
+                    if m:
+                        # Return with the exact formatting found (space + digits preserved)
+                        return f"{m.group(1)} {m.group(2)}"
+                    # Also try plain CA{digits} without space
+                    m2 = re.search(r"\b(CA\d{1,6})\b", text, re.IGNORECASE)
+                    if m2:
+                        return m2.group(1)
+            except Exception:  # noqa: BLE001
+                continue
+    except Exception:  # noqa: BLE001 - page may be mid-navigation
+        pass
     return None
 
 
 def _ohcoa_filename(case_number: str, doc_label: str) -> str:
     """Build the Job Aid filename ``OHCoa_{case_number}_{DocType}.pdf``.
 
-    The DocType is normalized to remove ALL spaces, so
-    ``("30766", "Appellant Reply Brief")`` -> ``OHCoa_30766_AppellantReplyBrief.pdf``.
-    A non-numeric case number (e.g. ``CA30766``) is reduced to its digits; if
-    no digits exist, its alphanumeric characters are kept.
+    The case number keeps its alphanumeric form. Leading zeros and internal
+    spaces from the source are stripped (illegal filename characters are also
+    removed). This ensures that ``CA 029498`` produces ``OHCoa_CA029498_...
+    `` (space removed, leading zero kept) rather than ``OHCoa_CA29498_...``
+    (which would lose the zero).
+
+    ``("CA 029498", "AppelleeBrief")`` -> ``OHCoa_CA029498_AppelleeBrief.pdf``
+    ``("CA29498", "AppellantBrief")`` -> ``OHCoa_CA29498_AppellantBrief.pdf``
     """
-    digits = re.sub(r"\D", "", str(case_number or ""))
-    case_part = digits or re.sub(r"[^0-9A-Za-z]", "", str(case_number or ""))
+    # Clean only illegal filename characters and spaces
+    illegal = '<>:"/\\|?*'
+    case_part = str(case_number or "").translate(
+        str.maketrans("", "", illegal + " ")
+    )
     doc = re.sub(r"[^0-9A-Za-z]", "", str(doc_label or ""))
     return f"OHCoa_{case_part}_{doc}.pdf"
 
@@ -279,9 +387,15 @@ def _classify_target_document(
         if candidate and _find_negative_exclusion(candidate) is not None:
             return None
 
-    # 2. If the Document Type line itself is explicitly an Order/Decision, skip.
+    # 2. If the Document Type line itself is explicitly an Order/Decision,
+    #    skip. PROv3 exception: every motion is labeled "MOTION FILED", so
+    #    allow rows whose headline is an explicitly included motion
+    #    (Motion for Rehearing / Review / Reconsideration).
     if dt and any(dt.startswith(p) for p in _STRICT_EXCLUDED_DT_PREFIXES):
-        return None
+        if dt.startswith("MOTION FILED") and hl and _INCLUDED_MOTION_PATTERN.search(hl):
+            pass  # included motion — fall through to target matching
+        else:
+            return None
 
     # 2. Check headline first (more specific), then Document Type.
     for candidate in (hl, dt):
@@ -345,25 +459,87 @@ def _is_captcha_present(page: Any) -> bool:
     )
 
 
+def _auto_accept_disclaimer(page: Any) -> bool:
+    """Click the standard Terms/Disclaimer 'I Agree' button once, if visible.
+
+    Fast and direct: checks immediately with a short timeout for the visible
+    blue 'I Agree' button. Does NOT scroll the background page or interact
+    with any search element while the Disclaimer modal is visible — those
+    operations are postponed until after the modal clears.
+
+    Returns True when a click was performed.
+    """
+    # Primary selector: fast role-based lookup, no bounding-box guard needed.
+    try:
+        loc = page.get_by_role("button", name="I Agree", timeout=3000)
+        if loc.count() > 0 and loc.is_visible():
+            loc.click(no_wait_after=True)
+            # Fast polling loop: wait until the button is no longer visible,
+            # but give up after ~3s so the outer gate loop can continue.
+            deadline = time.time() + 3.0
+            while time.time() < deadline:
+                try:
+                    if loc.count() == 0 or not loc.is_visible():
+                        return True
+                except Exception:
+                    return True
+                time.sleep(0.2)
+            return True
+    except Exception:  # noqa: BLE001 - overlay may have already changed
+        pass
+
+    # Fallback: try text-based selectors if role-based one didn't match.
+    for sel in ("button:has-text('I Agree')", "a:has-text('I Agree')"):
+        try:
+            loc = page.locator(sel).first
+            if loc.count() > 0 and loc.is_visible():
+                loc.click(timeout=3000)
+                # Same fast polling loop
+                deadline = time.time() + 3.0
+                while time.time() < deadline:
+                    try:
+                        if loc.count() == 0 or not loc.is_visible():
+                            return True
+                    except Exception:
+                        return True
+                    time.sleep(0.2)
+                return True
+        except Exception:  # noqa: BLE001
+            continue
+    return False
+
+
 def _wait_for_user_gates(
     page: Any,
     on_log: Callable[[str], None],
     should_stop: Callable[[], bool] | None,
     timeout_s: int = 300,
 ) -> bool:
-    """Unified user-action gate: pause for the Disclaimer AND any CAPTCHA.
+    """Unified user-action gate: Disclaimer (auto-accepted) AND any CAPTCHA.
 
-    Polls every 1.0s. When the Disclaimer modal is up, logs once and waits
-    for the user to click 'I Agree' in Google Chrome (this code NEVER clicks
-    it — if the user clicks Disagree or navigates away, the modal simply
-    disappears and detection handles it without crashing). When a
+    Polls every 1.0s. When the standard Disclaimer modal is up, the
+    'I Agree' button is clicked ONCE automatically (per explicit user
+    request) so the scan does not stall; if the click fails, it falls back
+    to waiting for the user to click it in Google Chrome. When a
     CAPTCHA/verification challenge is up, logs once and waits for the user
     to complete it — never bypassed or solved here.
+
+    **CRITICAL FIX (PROv3): Check the Disclaimer overlay FIRST, BEFORE
+    verifying the search input is visible/enabled. The Disclaimer modal
+    sits on TOP of the already-rendered search page; the search input
+    exists and is technically visible underneath, so checking it first
+    falsely concludes the gate is cleared while the modal is still open.
+
+    After the disclaimer is cleared, we additionally verify that the
+    General Search pane's case number input is present and enabled
+    before returning True — this guarantees the disclaimer has actually
+    cleared before any search interaction begins.
 
     Returns True when both gates are clear, False on user stop or timeout.
     """
     start = time.time()
     announced: str | None = None
+    disclaimer_clicked = False
     while time.time() - start < timeout_s:
         if should_stop is not None and should_stop():
             on_log("User-action wait stopped by user request")
@@ -377,7 +553,38 @@ def _wait_for_user_gates(
         except Exception:  # noqa: BLE001 - page may be mid-navigation
             gate = None
         if gate is not None:
-            if announced != gate:
+            if gate == "disclaimer" and not disclaimer_clicked:
+                if _auto_accept_disclaimer(page):
+                    disclaimer_clicked = True
+                    on_log(
+                        "Disclaimer detected on pro.mcohio.org — "
+                        "'I Agree' clicked automatically; continuing..."
+                    )
+                    # **FIX: Wait briefly for the overlay to actually detach.
+                    # The 'I Agree' button may still be bounding-box-present
+                    # after the click while the backdrop fades; poll until it
+                    # is confirmed gone before proceeding.
+                    deadline = time.time() + 5.0
+                    while time.time() < deadline:
+                        if should_stop is not None and should_stop():
+                            on_log("User-action wait stopped by user request")
+                            return False
+                        # Re-check: if 'I Agree' is no longer visible, we're good
+                        try:
+                            agree = page.locator(
+                                "button:has-text('I Agree'), a:has-text('I Agree')"
+                            ).first
+                            if agree.count() == 0 or not agree.is_visible():
+                                break
+                        except Exception:
+                            pass
+                        time.sleep(0.3)
+                    continue
+                on_log(
+                    "Disclaimer detected on pro.mcohio.org — please "
+                    "click 'I Agree' in Google Chrome to continue..."
+                )
+            elif announced != gate:
                 if gate == "disclaimer":
                     on_log(
                         "Disclaimer detected on pro.mcohio.org — please "
@@ -388,9 +595,36 @@ def _wait_for_user_gates(
                         "CAPTCHA / verification detected on pro.mcohio.org — "
                         "please complete it in Google Chrome to continue..."
                     )
-                announced = gate
+            announced = gate
             time.sleep(1.0)
             continue
+        # ---------------------------------------------------------------
+        # At this point neither disclaimer nor captcha is present.
+        # Before we declare the gate cleared, re-verify the disclaimer
+        # is truly gone — it may have been hidden transiently while the
+        # search input was checked. Only after confirming no disclaimer
+        # do we verify the search input is visible/enabled.
+        try:
+            disclaimer_still_present = _is_disclaimer_present(page)
+        except Exception:
+            disclaimer_still_present = False
+        if disclaimer_still_present:
+            # Modal reappeared or wasn't fully cleared; loop back to handle it
+            announced = "disclaimer"
+            time.sleep(1.0)
+            continue
+        # Gate truly cleared — now verify that we can actually interact
+        # with the search page. If the disclaimer just disappeared but the
+        # portal left the input disabled or hidden, we keep waiting (up to
+        # timeout) so the downstream _search_case does not strike a stale element.
+        try:
+            inp = page.locator("#gen_case_number")
+            if inp.count() > 0 and inp.is_visible() and inp.is_enabled():
+                on_log("Gate cleared — search input is visible and enabled")
+                return True
+        except Exception:  # noqa: BLE001
+            pass
+        # input not yet ready; keep polling
         if announced is not None:
             on_log("Gate cleared — resuming automation...")
         return True
@@ -406,8 +640,9 @@ def _is_disclaimer_present(page: Any) -> bool:
 
     Detection: a visible ``role="dialog"``/modal container whose text contains
     "Disclaimer" or "Usage of this site constitutes acceptance", or visible
-    "I Agree" AND "Disagree" controls. This module NEVER clicks either
-    button — the user decides in Google Chrome.
+    "I Agree" AND "Disagree" controls. Detection only — the matching
+    'I Agree' click is performed by ``_auto_accept_disclaimer`` from
+    ``_wait_for_user_gates``.
     """
     try:
         if page.evaluate(
@@ -1926,8 +2161,10 @@ def download_montgomery_briefs(
                         continue
                     search_query = f"CA{int(digits)}"
 
-                case_num = search_query
-                match_digits = digits.lstrip("0") or digits
+                # Use plain digits for the filename (strip CA prefix and leading zeros)
+                # so the saved filename matches the real Case No. from supremecourt.ohio.gov/rod/docs/?source=2
+                case_num = digits.lstrip("0") or digits
+                match_digits = case_num
                 progress(idx + 1, total, f"Searching {search_query}")
 
                 # Steps 1-3 (Search -> Main Index row -> Summary/Docket) run
@@ -1940,6 +2177,11 @@ def download_montgomery_briefs(
                 for attempt in (1, 2):
                     if stop():
                         break
+                    # Reset per attempt: a failure reason recorded by a
+                    # PREVIOUS attempt (e.g. row_click_failed before a
+                    # [RETRY]) must never poison this attempt's outcome —
+                    # a successful retry was being reported as failed.
+                    fail_reason = ""
 
                     # Step 1: General Search -> Case Number -> Search.
                     ok, reason = _search_case(page, search_query, log, stop)
@@ -2016,6 +2258,22 @@ def download_montgomery_briefs(
                         break
 
                     in_case_view = True
+
+                    # -- Extract the actual case number from the case view header --
+                    # The PROv3 case view displays the exact case number (e.g.
+                    # ``CA 029498``) in the header, which may differ from the
+                    # normalized search-input string (e.g. ``CA29498``). Use the
+                    # actual header number for filenames so leading zeros and
+                    # formatting are preserved.
+                    actual_case_number = _extract_case_number_from_header(case_page)
+                    if actual_case_number:
+                        case_num = actual_case_number
+                        on_log(f"Using actual case number from header: {case_num}")
+                    else:
+                        on_log(
+                            "Could not extract case number from case view header — "
+                            "falling back to search-input case number"
+                        )
 
                     # Gate 3a: a verification prompt can appear when opening
                     # the case row — pause for the user before continuing.

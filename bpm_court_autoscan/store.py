@@ -160,7 +160,23 @@ def ensure_dirs(config: dict[str, Any]) -> dict[str, Path]:
     _safe_mkdir(paths["log_dir"], "log_dir")
     _safe_mkdir(paths["state_dir"], "state_dir")
     _safe_mkdir(paths["screenshots_dir"], "screenshots_dir")
-    # output_dir is created lazily in the download flow; do NOT mkdir it here.
+    # Validate output_dir: if the configured path points to a nonexistent
+    # drive (A:\ on a machine without it), fall back to the default output
+    # directory so the download flow never crashes on a stale config path.
+    try:
+        output_dir.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        fallback = default_output_dir()
+        fallback.mkdir(parents=True, exist_ok=True)
+        import logging
+        logger = logging.getLogger(__name__)
+        logger.warning(
+            "Configured output_dir %s is unusable (%s); falling back to %s",
+            output_dir,
+            exc,
+            fallback,
+        )
+        paths["output_dir"] = fallback
     return paths
 
 

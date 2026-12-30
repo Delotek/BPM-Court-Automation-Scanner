@@ -1419,16 +1419,18 @@ class MainWindow(QMainWindow):
             mcd = manual_collect_dir()
             deleted = 0
             if mcd.exists():
-                for f in sorted(mcd.rglob("*"), key=len, reverse=True):
-                    if f.is_file():
-                        f.unlink(missing_ok=True)
+                # Delete files first (deepest paths first so parents are safe),
+                # then prune emptied directories bottom-up.
+                for p in sorted(mcd.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+                    if p.is_file():
+                        p.unlink(missing_ok=True)
                         deleted += 1
-                for d in sorted(mcd.rglob("*"), key=len, reverse=True):
-                    if d.is_dir():
+                for p in sorted(mcd.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+                    if p.is_dir():
                         try:
-                            d.rmdir()  # prune emptied folders only
+                            p.rmdir()  # prune emptied folders only
                         except OSError:
-                            pass
+                            pass  # non-empty dir — skip safely
             done.append(f"downloaded court files ({deleted} file(s))")
 
         if done:

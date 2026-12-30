@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import base64
 import binascii
+import json
 import logging
 import os
 import re
 import time
+import urllib.request
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
@@ -369,6 +371,108 @@ class NYAD2Adapter(CourtAdapter):
         self._pw = None
         self._cdp_mode = False
 
+    def _disconnect_cdp_clean(self) -> None:
+        """Disconnect Playwright CDP session without killing the browser process.
+
+        This is used during Cloudflare verification waits: we detach Playwright
+        so it stops polling the page (which can cause Turnstile to loop), but the
+        visible Chrome window on port 9222 stays running for manual verification.
+        Uses ``detach_client()`` (stops the Playwright driver only) rather than
+        ``disconnect()`` — the latter calls ``browser.close()`` before
+        ``pw.stop()``, and that half-closed connection is what made the next
+        ``connect_over_cdp`` fail with "browser was closed while connecting".
+        """
+        if self._cdp_session is not None:
+            self._cdp_session.detach_client()
+        self._page = None
+        self._context = None
+        self._browser = None
+        self._pw = None
+        self._cdp_mode = False
+
+    def _reattach_cdp(self) -> Page:
+        """Re-attach to the running Chrome browser via CDP after manual verification.
+
+        Connects to the existing browser on port 9222 and restores the page
+        reference so the normal flow can continue. Retries once: Chrome's CDP
+        endpoint can briefly refuse new connections right after the previous
+        Playwright driver exits ("browser was closed while connecting"), even
+        though the browser itself is healthy.
+
+        Returns the new active page object selected by URL (preferring the
+        handdowns.shtml tab if present).
+        """
+        if self._cdp_session is None:
+            raise RuntimeError("CDP session not initialized; cannot re-attach.")
+
+        port = self._cdp_session.port
+        if port is None:
+            raise RuntimeError("CDP port unknown; cannot re-attach.")
+        cdp_endpoint = f"http://127.0.0.1:{port}"
+
+        last_exc: Exception | None = None
+        for attempt in (1, 2):
+            # Always start a fresh Playwright driver for each attempt; a driver
+            # whose connection failed mid-handshake must not be reused.
+            pw = sync_playwright().start()
+            try:
+                browser = pw.chromium.connect_over_cdp(cdp_endpoint)
+                self._cdp_session.pw = pw
+                self._cdp_session.browser = browser
+                last_exc = None
+                break
+            except Exception as exc:
+                last_exc = exc
+                try:
+                    pw.stop()
+                except Exception:
+                    pass
+                if attempt == 1:
+                    self.on_log(
+                        f"CDP re-attach attempt failed ({exc}); retrying in 2s..."
+                    )
+                    time.sleep(2.0)
+        if last_exc is not None:
+            raise RuntimeError(
+                f"Failed to re-attach to Chrome over CDP after {cdp_endpoint}: {last_exc}"
+            ) from last_exc
+
+        contexts = self._cdp_session.browser.contexts
+        if not contexts:
+            raise RuntimeError("No browser context available after re-attach.")
+
+        self._cdp_session.context = contexts[0]
+        self._cdp_session._log_browser_info(f"http://127.0.0.1:{port}")
+
+        self._browser = self._cdp_session.browser
+        self._context = self._cdp_session.context
+        self._pw = self._cdp_session.pw
+        self._cdp_mode = True
+
+        # Select the page whose URL contains nycourts.gov/courts/ad2/handdowns.shtml
+        # (or fall back to the first available page).
+        pages = [p for p in self._context.pages if not p.is_closed()]
+        if not pages:
+            raise RuntimeError("No pages available after CDP re-attach.")
+
+        handdowns_page = None
+        for p in pages:
+            try:
+                if "nycourts.gov/courts/ad2/handdowns.shtml" in p.url.casefold():
+                    handdowns_page = p
+                    break
+            except Exception:
+                continue
+
+        self._page = handdowns_page if handdowns_page is not None else pages[0]
+        self._page.set_default_navigation_timeout(
+            int(self.config.get("timeouts_ms", {}).get("navigation", 30000))
+        )
+        self._page.set_default_timeout(
+            int(self.config.get("timeouts_ms", {}).get("action", 15000))
+        )
+        return self._page
+
     def _require_page(self) -> Page:
         if self._page is None or self._page.is_closed():
             if self._page is not None:
@@ -474,36 +578,58 @@ class NYAD2Adapter(CourtAdapter):
                         "The handdowns site is showing a Cloudflare security check. "
                         "Open it in the visible app browser, complete the check, then retry."
                     )
-                def handdowns_cleared() -> bool:
-                    # Cleared only when no challenge is active under either
-                    # detector AND the real handdowns content (month links)
-                    # is visible on the handdowns URL. Cloudflare can show a
-                    # transient non-challenge title mid-reload or issue a
-                    # second challenge right after the first clears; the old
-                    # URL/response-only check declared clearance during those
-                    # moments and Connect then died on the re-challenge.
-                    if self._is_cloudflare_challenge(page):
-                        return False
-                    if self._detect_verification_kind(page) is not None:
-                        return False
-                    if not self._same_handdowns_url(page.url or "", url):
-                        return False
-                    month_selector = (
-                        self._handdowns_selector("month_links")
-                        or 'a[href*="Handdowns/"]'
-                    )
-                    try:
-                        return page.locator(month_selector).count() > 0
-                    except PlaywrightError:
-                        return False
 
-                if not callback(
-                    "the handdowns page",
-                    self._verification_watchdog(page, handdowns_cleared),
-                ):
-                    raise HumanVerificationRequired(
-                        "Handdowns page Cloudflare verification was not completed."
-                    )
+                # ----- Manual verification flow (no CDP polling) -----
+                # 1. Disconnect Playwright CDP cleanly so the browser stays alive
+                #    on port 9222 but is no longer driven by this adapter.
+                self._disconnect_cdp_clean()
+
+                # 2. Poll /json/list to wait for the user to complete the challenge
+                #    in the visible Chrome window.  The tab's URL/title will
+                #    transition from "Just a moment…" to the handdowns page.
+                port = self._cdp_session.port  # type: ignore[attr-defined]
+                try:
+                    data = urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/json/list", timeout=5.0
+                    ).read()
+                    tabs = json.loads(data.decode("utf-8"))
+                except Exception:
+                    tabs = []
+
+                # Log tab state while waiting
+                on_log = self.on_log
+                while True:
+                    try:
+                        data = urllib.request.urlopen(
+                            f"http://127.0.0.1:{port}/json/list", timeout=5.0
+                        ).read()
+                        tabs = json.loads(data.decode("utf-8"))
+                    except Exception:
+                        tabs = []
+                    if tabs:
+                        tab = tabs[0]  # the primary/only tab
+                        title = tab.get("title", "")
+                        url_val = tab.get("url", "")
+                        if on_log is not None:
+                            on_log(
+                                f"Waiting for manual Cloudflare verification — "
+                                f"tab title: {title!r}, url: {url_val}"
+                            )
+                        # Stop waiting when the challenge is gone and we're back
+                        # on the handdowns page.
+                        if (
+                            "just a moment" not in title.casefold()
+                            and "challenges.cloudflare.com" not in url_val.casefold()
+                            and "nycourts.gov" in url_val.casefold()
+                        ):
+                            break
+                    time.sleep(3)
+                # -------------------------------------------------------
+
+                # 3. Re-attach CDP to the now-cleared tab and get the NEW page object
+                page = self._reattach_cdp()
+
+                # 4. Verify the handdowns content is visible
                 try:
                     page.wait_for_load_state("domcontentloaded")
                 except PlaywrightError:

@@ -239,6 +239,31 @@ def cdp_endpoint_alive(port: int) -> bool:
         return False
 
 
+def poll_json_list(port: int, timeout_s: float = 30.0) -> dict | None:
+    """Poll Chrome's /json/list endpoint without Playwright/CDP attached.
+
+    Returns the parsed JSON list of tabs, or None if no answer within timeout.
+    This lets a human-verification wait loop inspect the tab's URL and title
+    while Cloudflare clears — no DOM evaluation, no page.locator(), no CDP.
+    """
+    url = f"http://127.0.0.1:{port}/json/list"
+    deadline = time.monotonic() + timeout_s
+    last_exc: Exception | None = None
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=2.0) as resp:
+                if resp.status == 200:
+                    data = json.loads(resp.read().decode("utf-8", "replace"))
+                    return data
+        except Exception as exc:  # noqa: BLE001 - retry until deadline
+            last_exc = exc
+        time.sleep(1.0)
+    raise RuntimeError(
+        f"Chrome /json/list endpoint on port {port} never answered within "
+        f"{timeout_s:.0f}s. Last error: {last_exc}"
+    )
+
+
 def chromium_cdp_version(port: int) -> str:
     """Return the Browser string when a Chromium/Chrome DevTools endpoint
     answers on ``port`` (e.g. 'Chrome/159.0.8154.113'), else ''."""
@@ -666,6 +691,26 @@ class CDPBrowserSession:
         self.browser = None
         self.pw = None
         self.context = None
+
+    def detach_client(self) -> None:
+        """Stop the local Playwright client only — never touch the browser.
+
+        ``disconnect()`` calls ``browser.close()`` before ``pw.stop()``. Over a
+        CDP connection that closes the transport while the connection teardown
+        is still in flight, which surfaces on the *next* connect as "browser
+        was closed while connecting". This variant just stops the Playwright
+        driver process and drops all references; the attached Chrome process
+        and its windows keep running untouched. Used for the Cloudflare
+        verification wait so the immediate ``connect_over_cdp`` re-attach
+        succeeds first try.
+        """
+        if hasattr(self, "_browser_cdp") and self._browser_cdp is not None:
+            try:
+                self._browser_cdp.detach()
+            except Exception:
+                pass
+            self._browser_cdp = None
+        self.shutdown_client()
 
     def shutdown_client(self) -> None:
         """Stop only the local Playwright client (no browser interaction)."""

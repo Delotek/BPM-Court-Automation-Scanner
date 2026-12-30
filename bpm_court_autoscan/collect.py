@@ -579,6 +579,10 @@ def scan_month(
                 except HumanVerificationRequired as exc:
                     if on_human_verification is None:
                         raise
+                    # Do not retry if Stop was requested — the user cancelled, so
+                    # do not emit "verification cleared" or loop back to the same docket.
+                    if stop_event is not None and stop_event.is_set():
+                        raise
                     if verification_retried_docket == docket:
                         # Second captcha bounce on the same docket: pause cleanly
                         # instead of looping.

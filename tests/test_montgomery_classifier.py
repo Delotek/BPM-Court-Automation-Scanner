@@ -334,9 +334,11 @@ def test_ohcoa_filename_strips_spaces():
     assert md._ohcoa_filename("30766", "Appellant Reply Brief") == "OHCoa_30766_AppellantReplyBrief.pdf"
 
 
-def test_ohcoa_filename_ca_prefix_stripped():
-    # "CA30766" → numeric part "30766"
-    assert md._ohcoa_filename("CA30766", "AppellantBrief") == "OHCoa_30766_AppellantBrief.pdf"
+def test_ohcoa_filename_ca_prefix_kept():
+    # "CA30766" / "CA 029498" keep their alphanumeric case number
+    # (standardized CourtName_CaseNumber_DocType format).
+    assert md._ohcoa_filename("CA30766", "AppellantBrief") == "OHCoa_CA30766_AppellantBrief.pdf"
+    assert md._ohcoa_filename("CA 029498", "AppelleeBrief") == "OHCoa_CA029498_AppelleeBrief.pdf"
 
 
 def test_ohcoa_filename_petition():
