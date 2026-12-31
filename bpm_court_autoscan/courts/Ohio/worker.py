@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from PySide6.QtCore import QThread, Signal
+from PySide6.QtCore import QThread, QObject, Signal, Qt
 
 from bpm_court_autoscan.courts.Ohio.case_list import (
     fetch_Ohio_filters,
@@ -18,6 +18,7 @@ class Oh2ndWorker(QThread):
     progress = Signal(dict)
     finished_result = Signal(object)
     failed = Signal(str)
+    case_result = Signal(dict)
 
     def __init__(self, mode: str, **kwargs) -> None:
         super().__init__()
@@ -59,6 +60,15 @@ class Oh2ndWorker(QThread):
                 kw = dict(self.kwargs)
                 kw["headless"] = False
                 kw["should_stop"] = lambda: self._stop or self.isInterruptionRequested()
+
+                # Wrap on_case_result to emit via worker's case_result signal
+                # so UI updates marshal safely onto the main thread.
+                original_on_case_result = kw.get("on_case_result")
+                if original_on_case_result is not None:
+                    def _on_case_result(result_dict: dict) -> None:
+                        self.case_result.emit(result_dict)
+                    kw["on_case_result"] = _on_case_result
+
                 def _on_progress(idx: int, total: int, msg: str) -> None:
                     self.progress_updated.emit(
                         int(idx * 100 / total) if total else 0, 100

@@ -671,6 +671,7 @@ class Oh2ndCollectPanel(QWidget):
         self._worker.progress.connect(self._on_load_progress)
         self._worker.finished_result.connect(self._on_cases)
         self._worker.failed.connect(self._on_failed)
+        self._worker.case_result.connect(self._on_case_result_from_ohio)
         self._worker.start()
 
     def _scan_and_download(self) -> None:
@@ -724,8 +725,13 @@ class Oh2ndCollectPanel(QWidget):
             county=county_name,
             year=self._selected_year,
             headless=False,
+            # Wire on_case_result through the worker so download_montgomery_briefs
+            # emits via the worker's case_result signal, which is connected to
+            # _on_case_result_from_ohio in the GUI thread.
+            on_case_result=lambda result: self._worker.case_result.emit(result),
         )
         self._worker.progress_updated.connect(self._on_download_progress)
+        self._worker.case_result.connect(self._on_case_result_from_ohio)
         self._worker.finished_result.connect(self._on_download_done)
         self._worker.failed.connect(self._on_failed)
         if self.on_status is not None:
@@ -843,9 +849,37 @@ class Oh2ndCollectPanel(QWidget):
         if row < 0 or row >= len(self._filtered_rows):
             return
         r = self._filtered_rows[row]
+        docs = r.get("downloaded_docs") or []
+
+        if docs:
+            # Resolve relative filenames against Ohio/{County} {Year}/
+            county = str(r.get("county", "") or "").strip()
+            year = str(self._selected_year or "").strip()
+            base_dir = ohio_dir() / f"{county} {year}".strip()
+
+            links: list[str] = []
+            for d in docs:
+                p = Path(str(d))
+                if not p.is_absolute():
+                    p = base_dir / p
+
+                name = p.stem
+                parts = name.split("_", 2)
+                doc_part = parts[2] if len(parts) >= 3 else name
+                doc_title = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", doc_part).strip() or name
+
+                file_url = QUrl.fromLocalFile(str(p.resolve())).toString()
+                links.append(
+                    f'<a href="{file_url}" style="color: #34d399; text-decoration: none;">'
+                    f'{doc_title}</a>'
+                )
+            docs_html = ", ".join(links)
+        else:
+            docs_html = "No documents downloaded"
+
         self.hint.setText(
             f"{r.get('case_no', '')}  ·  {r.get('case_caption', '')}  "
-            f"({r.get('county', '')})  —  {r.get('opinion_url', '')}"
+            f"({r.get('county', '')})  —  {docs_html}"
         )
 
     def _copy_case_no(self) -> None:
@@ -1147,3 +1181,71 @@ class Oh2ndCollectPanel(QWidget):
                 self.on_status(text)
             except Exception:
                 pass
+
+    def _on_case_result_from_ohio(self, result: dict[str, Any]) -> None:
+        """Slot connected to Oh2ndWorker.case_result.
+
+        Appends/updates a row in self.matched_table immediately using the exact
+        6-column mapping:
+          Col 0: #            -> 1-based row number
+          Col 1: County       -> result.get("county", "")
+          Col 2: Case No.     -> result.get("docket", "")
+          Col 3: Case Caption -> result.get("case_name", "")
+          Col 4: Filed Date   -> result.get("file_date", "")
+          Col 5: Docs No.     -> str(len(result.get("downloaded_docs") or []))
+        """
+        docket = str(result.get("docket", "") or "").strip()
+        county = str(result.get("county", "") or "").strip()
+        case_name = str(result.get("case_name", "") or "").strip()
+        file_date = str(result.get("file_date", "") or "").strip()
+        downloaded_docs = list(result.get("downloaded_docs") or [])
+        docs_count = str(len(downloaded_docs))
+
+        # Keep self._rows and self._filtered_rows in sync for Search,
+        # Export to Excel, Copy Case #, and bottom selection hint.
+        row_dict = {
+            "county": county,
+            "case_no": docket,
+            "case_caption": case_name,
+            "posted_date": file_date,
+            "downloaded_docs": downloaded_docs,
+            "date_collected": datetime.now().strftime("%Y-%m-%d"),
+        }
+        updated_existing = False
+        for i, existing in enumerate(self._rows):
+            if existing.get("case_no") == docket and docket:
+                self._rows[i] = row_dict
+                updated_existing = True
+                break
+        if not updated_existing:
+            self._rows.append(row_dict)
+
+        # Update or append row directly in self.matched_table
+        existing_row = None
+        for r in range(self.matched_table.rowCount()):
+            item = self.matched_table.item(r, 2)  # Col 2 = Case No.
+            if item and item.text() == docket and docket:
+                existing_row = r
+                break
+
+        if existing_row is not None:
+            row = existing_row
+        else:
+            row = self.matched_table.rowCount()
+            self.matched_table.insertRow(row)
+
+        num_item = QTableWidgetItem(str(row + 1))
+        num_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        docs_item = QTableWidgetItem(docs_count)
+        docs_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+
+        self.matched_table.setItem(row, 0, num_item)
+        self.matched_table.setItem(row, 1, QTableWidgetItem(county))
+        self.matched_table.setItem(row, 2, QTableWidgetItem(docket))
+        self.matched_table.setItem(row, 3, QTableWidgetItem(case_name))
+        self.matched_table.setItem(row, 4, QTableWidgetItem(file_date))
+        self.matched_table.setItem(row, 5, docs_item)
+
+        self._filtered_rows = list(self._rows)
+        self.matched_table.viewport().update()

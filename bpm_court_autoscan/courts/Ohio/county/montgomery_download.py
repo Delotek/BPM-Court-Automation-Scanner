@@ -2,10 +2,10 @@
 
 4-step workflow per case (based on live screenshots of pro.mcohio.org):
 
-1. General Search tab — wait for the user to clear the Disclaimer modal and
-   any CAPTCHA (never auto-clicked), locate the Case Number input robustly,
-   fill it with the case format (e.g. ``CA30766``), verify the value landed,
-   then click Search (or press Enter).
+1. General Search tab — clear the Disclaimer modal (auto-accepted) and wait
+   for any CAPTCHA (never auto-bypassed), locate the Case Number input
+   robustly, fill it with the case format (e.g. ``CA30766``), verify the
+   value landed, then click Search (or press Enter).
 2. Results tab — wait for **Main Index**, match the first row whose text
    contains the numeric case number (the site displays it WITH a space,
    e.g. ``CA 030766``, and returns duplicate PRIMARY/SECONDARY party rows),
@@ -29,12 +29,12 @@ history (``chrome://downloads`` / Ctrl+J):
   gets a ``_2``, ``_3``, ... suffix.
 
 Human-in-the-loop gates: pro.mcohio.org shows a Disclaimer modal and serves
-reCAPTCHA/verification challenges. This module NEVER auto-clicks "I Agree"
-and NEVER bypasses or solves CAPTCHAs — ``_wait_for_user_gates`` detects
-both, logs the exact action needed, and polls every 1.0s (up to 300s) for
-the user to finish them in the real (headed) Google Chrome window. Gates
-are checked after navigation, after Submit, and after opening the case row
-/ Docket tab.
+reCAPTCHA/verification challenges. This module auto-clicks "I Agree" on the
+Disclaimer modal and NEVER bypasses or solves CAPTCHAs —
+``_wait_for_user_gates`` detects both, logs the exact action needed, and
+polls for the user to finish CAPTCHAs in the real (headed) Google Chrome
+window. Gates are checked after navigation, after Submit, and after opening
+the case row / Docket tab.
 
 The browser runs through ``CDPBrowserSession`` with ``channel="chrome"`` (the
 user's actual installed Google Chrome, never Playwright's bundled Chromium)
@@ -320,20 +320,14 @@ def _extract_case_number_from_header(page: Any) -> str | None:
 def _ohcoa_filename(case_number: str, doc_label: str) -> str:
     """Build the Job Aid filename ``OHCoa_{case_number}_{DocType}.pdf``.
 
-    The case number keeps its alphanumeric form. Leading zeros and internal
-    spaces from the source are stripped (illegal filename characters are also
-    removed). This ensures that ``CA 029498`` produces ``OHCoa_CA029498_...
-    `` (space removed, leading zero kept) rather than ``OHCoa_CA29498_...``
-    (which would lose the zero).
+    Uses the plain-digit Case No. from supremecourt.ohio.gov/rod/docs/?source=2
+    (no ``CA`` prefix, no leading zeros).
 
-    ``("CA 029498", "AppelleeBrief")`` -> ``OHCoa_CA029498_AppelleeBrief.pdf``
-    ``("CA29498", "AppellantBrief")`` -> ``OHCoa_CA29498_AppellantBrief.pdf``
+    ``("19377", "AppellantBrief")`` -> ``OHCoa_19377_AppellantBrief.pdf``
+    ``("CA 029498", "AppelleeBrief")`` -> ``OHCoa_29498_AppelleeBrief.pdf``
     """
-    # Clean only illegal filename characters and spaces
-    illegal = '<>:"/\\|?*'
-    case_part = str(case_number or "").translate(
-        str.maketrans("", "", illegal + " ")
-    )
+    digits = re.sub(r"\D", "", str(case_number or ""))
+    case_part = digits.lstrip("0") or digits
     doc = re.sub(r"[^0-9A-Za-z]", "", str(doc_label or ""))
     return f"OHCoa_{case_part}_{doc}.pdf"
 
@@ -460,49 +454,56 @@ def _is_captcha_present(page: Any) -> bool:
 
 
 def _auto_accept_disclaimer(page: Any) -> bool:
-    """Click the standard Terms/Disclaimer 'I Agree' button once, if visible.
-
-    Fast and direct: checks immediately with a short timeout for the visible
-    blue 'I Agree' button. Does NOT scroll the background page or interact
-    with any search element while the Disclaimer modal is visible — those
-    operations are postponed until after the modal clears.
-
-    Returns True when a click was performed.
-    """
-    # Primary selector: fast role-based lookup, no bounding-box guard needed.
+    """Click the Disclaimer 'I Agree' button immediately and wait for it to close."""
+    # Fast path: direct DOM click (does not scroll background page).
     try:
-        loc = page.get_by_role("button", name="I Agree", timeout=3000)
-        if loc.count() > 0 and loc.is_visible():
-            loc.click(no_wait_after=True)
-            # Fast polling loop: wait until the button is no longer visible,
-            # but give up after ~3s so the outer gate loop can continue.
-            deadline = time.time() + 3.0
+        clicked = page.evaluate(
+            """() => {
+                const controls = [...document.querySelectorAll(
+                    'button, a, input[type="button"], input[type="submit"]'
+                )];
+                const agree = controls.find(el => {
+                    const txt = (el.innerText || el.value || '').trim().toLowerCase();
+                    if (txt !== 'i agree') return false;
+                    const style = window.getComputedStyle(el);
+                    const r = el.getBoundingClientRect();
+                    return style.display !== 'none' &&
+                           style.visibility !== 'hidden' &&
+                           style.opacity !== '0' &&
+                           r.width > 4 && r.height > 4;
+                });
+                if (agree) {
+                    agree.click();
+                    return true;
+                }
+                return false;
+            }"""
+        )
+        if clicked:
+            deadline = time.time() + 4.0
             while time.time() < deadline:
-                try:
-                    if loc.count() == 0 or not loc.is_visible():
-                        return True
-                except Exception:
+                if not _is_disclaimer_present(page):
                     return True
-                time.sleep(0.2)
+                time.sleep(0.15)
             return True
-    except Exception:  # noqa: BLE001 - overlay may have already changed
+    except Exception:  # noqa: BLE001
         pass
 
-    # Fallback: try text-based selectors if role-based one didn't match.
-    for sel in ("button:has-text('I Agree')", "a:has-text('I Agree')"):
+    # Fallback: Playwright role/text locators.
+    for getter in (
+        lambda: page.get_by_role("button", name="I Agree").first,
+        lambda: page.locator("button:has-text('I Agree')").first,
+        lambda: page.locator("a:has-text('I Agree')").first,
+    ):
         try:
-            loc = page.locator(sel).first
+            loc = getter()
             if loc.count() > 0 and loc.is_visible():
-                loc.click(timeout=3000)
-                # Same fast polling loop
-                deadline = time.time() + 3.0
+                loc.click(timeout=3000, no_wait_after=True)
+                deadline = time.time() + 4.0
                 while time.time() < deadline:
-                    try:
-                        if loc.count() == 0 or not loc.is_visible():
-                            return True
-                    except Exception:
+                    if not _is_disclaimer_present(page):
                         return True
-                    time.sleep(0.2)
+                    time.sleep(0.15)
                 return True
         except Exception:  # noqa: BLE001
             continue
@@ -515,119 +516,76 @@ def _wait_for_user_gates(
     should_stop: Callable[[], bool] | None,
     timeout_s: int = 300,
 ) -> bool:
-    """Unified user-action gate: Disclaimer (auto-accepted) AND any CAPTCHA.
-
-    Polls every 1.0s. When the standard Disclaimer modal is up, the
-    'I Agree' button is clicked ONCE automatically (per explicit user
-    request) so the scan does not stall; if the click fails, it falls back
-    to waiting for the user to click it in Google Chrome. When a
-    CAPTCHA/verification challenge is up, logs once and waits for the user
-    to complete it — never bypassed or solved here.
-
-    **CRITICAL FIX (PROv3): Check the Disclaimer overlay FIRST, BEFORE
-    verifying the search input is visible/enabled. The Disclaimer modal
-    sits on TOP of the already-rendered search page; the search input
-    exists and is technically visible underneath, so checking it first
-    falsely concludes the gate is cleared while the modal is still open.
-
-    After the disclaimer is cleared, we additionally verify that the
-    General Search pane's case number input is present and enabled
-    before returning True — this guarantees the disclaimer has actually
-    cleared before any search interaction begins.
-
-    Returns True when both gates are clear, False on user stop or timeout.
-    """
+    """Unified gate: auto-accept Disclaimer first, pause manually for CAPTCHA."""
     start = time.time()
     announced: str | None = None
-    disclaimer_clicked = False
+    click_attempts = 0
+    max_click_attempts = 3
+
     while time.time() - start < timeout_s:
         if should_stop is not None and should_stop():
             on_log("User-action wait stopped by user request")
             return False
-        gate: str | None = None
+
+        # 1. Disclaimer FIRST — retry click up to 3 times if modal persists.
         try:
             if _is_disclaimer_present(page):
-                gate = "disclaimer"
-            elif _is_captcha_present(page):
-                gate = "captcha"
-        except Exception:  # noqa: BLE001 - page may be mid-navigation
-            gate = None
-        if gate is not None:
-            if gate == "disclaimer" and not disclaimer_clicked:
-                if _auto_accept_disclaimer(page):
-                    disclaimer_clicked = True
-                    on_log(
-                        "Disclaimer detected on pro.mcohio.org — "
-                        "'I Agree' clicked automatically; continuing..."
-                    )
-                    # **FIX: Wait briefly for the overlay to actually detach.
-                    # The 'I Agree' button may still be bounding-box-present
-                    # after the click while the backdrop fades; poll until it
-                    # is confirmed gone before proceeding.
-                    deadline = time.time() + 5.0
-                    while time.time() < deadline:
-                        if should_stop is not None and should_stop():
-                            on_log("User-action wait stopped by user request")
-                            return False
-                        # Re-check: if 'I Agree' is no longer visible, we're good
-                        try:
-                            agree = page.locator(
-                                "button:has-text('I Agree'), a:has-text('I Agree')"
-                            ).first
-                            if agree.count() == 0 or not agree.is_visible():
+                if click_attempts < max_click_attempts:
+                    click_attempts += 1
+                    if _auto_accept_disclaimer(page):
+                        on_log(
+                            f"Disclaimer detected on pro.mcohio.org — "
+                            f"'I Agree' clicked automatically (attempt {click_attempts}); "
+                            "waiting for modal to clear..."
+                        )
+                        deadline = time.time() + 5.0
+                        while time.time() < deadline:
+                            if should_stop is not None and should_stop():
+                                on_log("User-action wait stopped by user request")
+                                return False
+                            if not _is_disclaimer_present(page):
                                 break
-                        except Exception:
-                            pass
-                        time.sleep(0.3)
-                    continue
-                on_log(
-                    "Disclaimer detected on pro.mcohio.org — please "
-                    "click 'I Agree' in Google Chrome to continue..."
-                )
-            elif announced != gate:
-                if gate == "disclaimer":
+                            time.sleep(0.15)
+                        continue
+                if announced != "disclaimer":
                     on_log(
                         "Disclaimer detected on pro.mcohio.org — please "
                         "click 'I Agree' in Google Chrome to continue..."
                     )
-                else:
+                    announced = "disclaimer"
+                time.sleep(0.5)
+                continue
+        except Exception:  # noqa: BLE001
+            pass
+
+        # 2. CAPTCHA (manual only — never auto-bypassed).
+        try:
+            if _is_captcha_present(page):
+                if announced != "captcha":
                     on_log(
                         "CAPTCHA / verification detected on pro.mcohio.org — "
                         "please complete it in Google Chrome to continue..."
                     )
-            announced = gate
-            time.sleep(1.0)
-            continue
-        # ---------------------------------------------------------------
-        # At this point neither disclaimer nor captcha is present.
-        # Before we declare the gate cleared, re-verify the disclaimer
-        # is truly gone — it may have been hidden transiently while the
-        # search input was checked. Only after confirming no disclaimer
-        # do we verify the search input is visible/enabled.
-        try:
-            disclaimer_still_present = _is_disclaimer_present(page)
-        except Exception:
-            disclaimer_still_present = False
-        if disclaimer_still_present:
-            # Modal reappeared or wasn't fully cleared; loop back to handle it
-            announced = "disclaimer"
-            time.sleep(1.0)
-            continue
-        # Gate truly cleared — now verify that we can actually interact
-        # with the search page. If the disclaimer just disappeared but the
-        # portal left the input disabled or hidden, we keep waiting (up to
-        # timeout) so the downstream _search_case does not strike a stale element.
+                    announced = "captcha"
+                time.sleep(1.0)
+                continue
+        except Exception:  # noqa: BLE001
+            pass
+
+        # 3. Disclaimer is confirmed gone — check if search input is ready.
         try:
             inp = page.locator("#gen_case_number")
             if inp.count() > 0 and inp.is_visible() and inp.is_enabled():
-                on_log("Gate cleared — search input is visible and enabled")
+                if announced is not None or click_attempts > 0:
+                    on_log("Gate cleared — search input is visible and enabled")
                 return True
         except Exception:  # noqa: BLE001
             pass
-        # input not yet ready; keep polling
-        if announced is not None:
+
+        if announced is not None or click_attempts > 0:
             on_log("Gate cleared — resuming automation...")
         return True
+
     on_log(
         "User-action wait timed out (Disclaimer/CAPTCHA still present) — "
         "resuming; the next step may fail if the gate is still up"
@@ -636,69 +594,54 @@ def _wait_for_user_gates(
 
 
 def _is_disclaimer_present(page: Any) -> bool:
-    """Return True if a visible Disclaimer modal/dialog is on screen.
-
-    Detection: a visible ``role="dialog"``/modal container whose text contains
-    "Disclaimer" or "Usage of this site constitutes acceptance", or visible
-    "I Agree" AND "Disagree" controls. Detection only — the matching
-    'I Agree' click is performed by ``_auto_accept_disclaimer`` from
-    ``_wait_for_user_gates``.
-    """
+    """Return True if a visible Disclaimer modal or 'I Agree' button is on screen."""
     try:
-        if page.evaluate(
-            """() => {
-                const dlgs = document.querySelectorAll(
-                    "[role='dialog'], .modal, .layui-layer, .ux-modal"
-                );
-                for (const dlg of dlgs) {
-                    const style = window.getComputedStyle(dlg);
-                    if (style.display === 'none' || style.visibility === 'hidden' ||
-                        style.opacity === '0') {
-                        continue;
+        return bool(
+            page.evaluate(
+                """() => {
+                    // 1. Check any visible 'I Agree' button/link directly.
+                    const controls = [...document.querySelectorAll(
+                        'button, a, input[type="button"], input[type="submit"]'
+                    )];
+                    for (const el of controls) {
+                        const txt = (el.innerText || el.value || '').trim().toLowerCase();
+                        if (txt === 'i agree') {
+                            const style = window.getComputedStyle(el);
+                            const r = el.getBoundingClientRect();
+                            if (style.display !== 'none' &&
+                                style.visibility !== 'hidden' &&
+                                style.opacity !== '0' &&
+                                r.width > 4 && r.height > 4) {
+                                return true;
+                            }
+                        }
                     }
-                    const r = dlg.getBoundingClientRect();
-                    if (r.width <= 4 || r.height <= 4 ||
-                        r.bottom <= 0 || r.right <= 0 ||
-                        r.top >= innerHeight || r.left >= innerWidth) {
-                        continue;
+                    // 2. Check visible dialog/modal containers mentioning Disclaimer.
+                    const dlgs = document.querySelectorAll(
+                        "[role='dialog'], .modal.show, .modal, .layui-layer, .ux-modal"
+                    );
+                    for (const dlg of dlgs) {
+                        const style = window.getComputedStyle(dlg);
+                        if (style.display === 'none' || style.visibility === 'hidden' ||
+                            style.opacity === '0') {
+                            continue;
+                        }
+                        const r = dlg.getBoundingClientRect();
+                        if (r.width <= 4 || r.height <= 4) {
+                            continue;
+                        }
+                        const text = (dlg.innerText || '').toLowerCase();
+                        if (text.includes('disclaimer') ||
+                            text.includes('usage of this site constitutes acceptance')) {
+                            return true;
+                        }
                     }
-                    const text = (dlg.innerText || '').toLowerCase();
-                    if (text.includes('disclaimer') ||
-                        text.includes('usage of this site constitutes acceptance')) {
-                        return true;
-                    }
-                }
-                return false;
-            }"""
-        ):
-            return True
-    except Exception:  # noqa: BLE001 - page may be mid-navigation
-        pass
-    try:
-        agree = page.locator("button:has-text('I Agree'), a:has-text('I Agree')").first
-        disagree = page.locator(
-            "button:has-text('Disagree'), a:has-text('Disagree')"
-        ).first
-
-        def _on_screen(loc: Any) -> bool:
-            box = loc.bounding_box()
-            return bool(
-                loc.is_visible()
-                and box
-                and box.get("width", 0) > 4
-                and box.get("height", 0) > 4
+                    return false;
+                }"""
             )
-
-        if (
-            agree.count() > 0
-            and _on_screen(agree)
-            and disagree.count() > 0
-            and _on_screen(disagree)
-        ):
-            return True
-    except Exception:  # noqa: BLE001
-        pass
-    return False
+        )
+    except Exception:  # noqa: BLE001 - page may be mid-navigation
+        return False
 
 
 # -- Site loading overlay ----------------------------------------------------
@@ -1228,24 +1171,29 @@ def _search_case(
     Verified live DOM (recon 2026-12-29):
       * input  — ``#gen_case_number`` in the ``#search1`` General Search pane
       * submit — ``#frmGenSearch button.btn-success`` (Search)
-      * NOTE: the Disclaimer modal is NEVER auto-clicked —
-        ``_wait_for_user_gates`` pauses for the user in Google Chrome.
     """
     on_log("Navigating to pro.mcohio.org...")
     page.goto(MONTGOMERY_URL, timeout=60000, wait_until="domcontentloaded")
-    _wait_loading_gone(page, on_log)
 
-    # Gate 1: Disclaimer / CAPTCHA must be cleared by the USER before any
-    # form interaction (never auto-clicked, never bypassed).
+    # Gate 1: clear Disclaimer IMMEDIATELY before waiting on #LoadingModal
+    # or touching any search element.
     on_log("Checking Disclaimer / CAPTCHA gate...")
     if not _wait_for_user_gates(page, on_log, should_stop):
         return False, "user_gate_not_cleared"
+
+    _wait_loading_gone(page, on_log, timeout_ms=5000)
 
     inp = _ensure_general_search(page, on_log, should_stop)
     if inp is None:
         on_log("Could not locate the Case Number input on pro.mcohio.org "
                "(Search tab click + re-navigation fallbacks all failed)")
         return False, "search_input_not_found"
+
+    # Re-check in case the Disclaimer popped up right after the SPA settled.
+    if _is_disclaimer_present(page):
+        on_log("Disclaimer appeared after search view loaded — clearing it first...")
+        if not _wait_for_user_gates(page, on_log, should_stop):
+            return False, "user_gate_not_cleared"
 
     on_log(f"Filling Case Number: {search_query}...")
     try:
@@ -1352,7 +1300,7 @@ def _search_case(
     page.wait_for_timeout(1000)
 
     # Gate 2: after submitting, wait for any CAPTCHA/verification (or a
-    # re-shown Disclaimer) to be cleared by the user before reading results.
+    # re-shown Disclaimer) to be cleared before reading results.
     on_log("Checking post-submit Disclaimer / CAPTCHA gate...")
     if not _wait_for_user_gates(page, on_log, should_stop):
         return False, "user_gate_not_cleared"
@@ -2114,7 +2062,13 @@ def download_montgomery_briefs(
     )
     download_cdp = None  # keep-alive for the CDP download-behavior session
     try:
-        context = session.open()
+        log(f"Launching Google Chrome (profile: {montgomery_chrome_profile_dir()})...")
+        try:
+            context = session.open()
+        except Exception as exc:  # noqa: BLE001
+            log(f"Failed to launch Google Chrome: {exc}")
+            raise
+        log("Google Chrome window opened.")
         # Initially point Chrome at the base directory; it will be reconfigured
         # per-case when the year folder is determined from File Date.
         download_cdp = _configure_download_behavior(session, base_out, log)
@@ -2258,22 +2212,6 @@ def download_montgomery_briefs(
                         break
 
                     in_case_view = True
-
-                    # -- Extract the actual case number from the case view header --
-                    # The PROv3 case view displays the exact case number (e.g.
-                    # ``CA 029498``) in the header, which may differ from the
-                    # normalized search-input string (e.g. ``CA29498``). Use the
-                    # actual header number for filenames so leading zeros and
-                    # formatting are preserved.
-                    actual_case_number = _extract_case_number_from_header(case_page)
-                    if actual_case_number:
-                        case_num = actual_case_number
-                        on_log(f"Using actual case number from header: {case_num}")
-                    else:
-                        on_log(
-                            "Could not extract case number from case view header — "
-                            "falling back to search-input case number"
-                        )
 
                     # Gate 3a: a verification prompt can appear when opening
                     # the case row — pause for the user before continuing.

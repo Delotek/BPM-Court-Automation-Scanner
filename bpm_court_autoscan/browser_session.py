@@ -41,18 +41,18 @@ _WINDOWS_BROWSER_PATHS = {
         r"C:\Program Files (x86)\Google\Chrome\Application\chrome.exe",
     ],
     "msedge": [
-        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
         r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe",
+        r"C:\Program Files\Microsoft\Edge\Application\msedge.exe",
     ],
 }
 
 _CDP_PORT_FILE = "cdp_port.txt"
 
-#: Preferred fixed CDP port. The connect flow first tries to attach to an
-#: already-running Chromium listening here (e.g. a Google Chrome started with
-#: --remote-debugging-port=9222) and launches its own browser on this port
-#: when nothing else occupies it.
+#: Preferred fixed CDP ports. Headed and headless profiles MUST NOT share the
+#: same port, otherwise a headed run (e.g. Montgomery County) attaches to an
+#: invisible background HeadlessChrome instance.
 _FIXED_CDP_PORT = 9222
+_FIXED_HEADLESS_CDP_PORT = 9223
 
 # Launched browser processes keyed by profile directory. A fresh session
 # object (per Connect, per adapter) must find the still-running browser from
@@ -91,6 +91,7 @@ def is_profile_busy(profile_dir: Path | str) -> bool:
     with _PROFILE_BUSY_LOCK:
         return _PROFILE_BUSY_COUNTS.get(str(profile_dir), 0) > 0
 
+
 # Launch args allowed on the clean browser. Nothing else — especially no
 # automation switches — may be added.
 _CLEAN_LAUNCH_FLAGS = (
@@ -98,6 +99,9 @@ _CLEAN_LAUNCH_FLAGS = (
     "--no-default-browser-check",
     "--disable-extensions",
     "--disable-background-networking",
+    "--disable-background-timer-throttling",
+    "--disable-backgrounding-occluded-windows",
+    "--disable-renderer-backgrounding",
 )
 
 _FORBIDDEN_LAUNCH_ARGS = (
@@ -283,6 +287,21 @@ def chromium_cdp_version(port: int) -> str:
     return ""
 
 
+def _cdp_is_headless(port: int) -> bool:
+    """True when the running browser on ``port`` reports HeadlessChrome."""
+    try:
+        with urllib.request.urlopen(
+            f"http://127.0.0.1:{port}/json/version", timeout=1.0
+        ) as resp:
+            if resp.status != 200:
+                return False
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+    except Exception:  # noqa: BLE001
+        return False
+    combined = f"{data.get('Browser', '')} {data.get('User-Agent', '')}".lower()
+    return "headless" in combined
+
+
 def _port_is_free(port: int) -> bool:
     """True when nothing is listening on / bindable at 127.0.0.1:port."""
     try:
@@ -419,12 +438,14 @@ class CDPBrowserSession:
         executable_path: str | None = None,
         on_log: Callable[[str], None] | None = None,
         headless: bool = False,
+        cdp_port: int | None = None,
     ) -> None:
         self.channel = channel.lower()
         self.profile_dir = Path(profile_dir) if profile_dir is not None else None
         self.executable_path = executable_path
         self.on_log = on_log
         self.headless = bool(headless)
+        self._explicit_cdp_port = cdp_port
         self.pw: Playwright | None = None
         self.browser: Browser | None = None
         self.context: BrowserContext | None = None
@@ -432,6 +453,17 @@ class CDPBrowserSession:
         self.port: int | None = None
         self.effective_channel = self.channel
         self._resolved_executable: str = ""
+
+    def _preferred_cdp_port(self) -> int:
+        """Pick the preferred fixed CDP port without mixing headed & headless."""
+        if self._explicit_cdp_port is not None:
+            return self._explicit_cdp_port
+        if self.headless or (
+            self.profile_dir is not None
+            and "headless" in self.profile_dir.name.lower()
+        ):
+            return _FIXED_HEADLESS_CDP_PORT
+        return _FIXED_CDP_PORT
 
     # -- logging -----------------------------------------------------------
 
@@ -442,9 +474,6 @@ class CDPBrowserSession:
             self.effective_channel, "Chromium"
         )
         version = self._browser_version()
-        # Log exactly which browser executable, profile path, and CDP URL
-        # this session actually connected to (requested explicitly; the
-        # old GUI log hid local paths).
         display_is_url = profile_display.strip().lower().startswith(
             ("http://", "https://")
         )
@@ -486,7 +515,6 @@ class CDPBrowserSession:
         p = Path(text)
         name = p.name
         return name if name else text
-
 
     def _browser_version(self) -> str:
         """Best-effort browser version; empty string when unknowable."""
@@ -542,7 +570,7 @@ class CDPBrowserSession:
         return str(executable), None
 
     def _launch_and_attach(self) -> None:
-        """Attach priority: in-run registry -> persisted port -> fresh launch."""
+        """Attach priority: in-run registry -> persisted port -> fixed port -> fresh launch."""
         assert self.pw is not None
         assert self.profile_dir is not None
         executable, error = self._resolve_executable()
@@ -553,11 +581,9 @@ class CDPBrowserSession:
         profile_dir = self.profile_dir
         profile_key = str(profile_dir)
         from bpm_court_autoscan import manual_collect_dir
-        # Point Chrome's download preference at the Manual Collect Download
-        # root, NOT Manual Collect Download\New York — New York must stay lazy
-        # and only appear when a NY brief PDF is actually saved.
         download_dir = str(manual_collect_dir())
 
+        preferred_port = self._preferred_cdp_port()
         session = _CDP_SESSIONS.get(profile_key)
         persisted_port = None
         fixed_version = ""
@@ -570,13 +596,12 @@ class CDPBrowserSession:
             self.process = session["process"]
             self.port = port
         elif (
-            fixed_version := chromium_cdp_version(_FIXED_CDP_PORT)
-        ) != "":
-            # An already-running Chrome/Edge is listening on the fixed CDP
-            # port (e.g. Google Chrome started with
-            # --remote-debugging-port=9222). Attach to it instead of
-            # launching another browser.
-            port = _FIXED_CDP_PORT
+            (fixed_version := chromium_cdp_version(preferred_port)) != ""
+            and _cdp_is_headless(preferred_port) == self.headless
+        ):
+            # Attach only when the running browser on this profile's preferred
+            # port matches the requested headed/headless mode.
+            port = preferred_port
             self.process = None
             self.port = port
             logger.info(
@@ -606,14 +631,9 @@ class CDPBrowserSession:
                 _terminate_process(self.process)
             self.process = None
             _CDP_SESSIONS.pop(profile_key, None)
-            # Prefer the fixed CDP port so the executable, profile and CDP
-            # URL are stable and documented; fall back to an ephemeral port
-            # when 9222 is already taken.
-            port = _FIXED_CDP_PORT if _port_is_free(_FIXED_CDP_PORT) else free_tcp_port()
-            # Write Chrome PDF preferences BEFORE launching fresh Chrome.
-            # Chrome ignores edits made after launch and overwrites
-            # Preferences on exit, so they must be set while the process
-            # is starting.
+            # Prefer this profile's fixed CDP port (9222 headed, 9223 headless);
+            # fall back to an ephemeral port if occupied by another process.
+            port = preferred_port if _port_is_free(preferred_port) else free_tcp_port()
             _write_chrome_pdf_preferences(profile_dir, download_dir)
             self.process = subprocess.Popen(  # noqa: S603 - fixed argv, no shell
                 [
@@ -621,7 +641,7 @@ class CDPBrowserSession:
                     f"--remote-debugging-port={port}",
                     f"--user-data-dir={profile_dir}",
                     *_CLEAN_LAUNCH_FLAGS,
-                    *([ "--headless=new" ] if self.headless else []),
+                    *(["--headless=new"] if self.headless else []),
                 ]
             )
             self.port = port
@@ -635,8 +655,6 @@ class CDPBrowserSession:
                 _terminate_process(self.process)
             self.process = None
             _CDP_SESSIONS.pop(profile_key, None)
-            # Either the fresh launch was terminated or the persisted port is
-            # unreachable; clear cdp_port.txt so the next attempt launches fresh.
             clear_persisted_cdp_port(profile_dir)
             self.port = None
             self.shutdown_client()
@@ -656,9 +674,6 @@ class CDPBrowserSession:
                 "The launched browser exposes no default context. "
                 "It may have exited immediately after launch."
             )
-        # Use Playwright's real CDP session API instead of the broken
-        # self.browser.connection.send (which raises AttributeError because
-        # Playwright Browser has no .connection attribute).
         self._browser_cdp = self.browser.new_browser_cdp_session()
         self._browser_cdp.send(
             "Browser.setDownloadBehavior",
@@ -674,7 +689,6 @@ class CDPBrowserSession:
 
     def disconnect(self) -> None:
         """Detach Playwright; the browser process and its windows stay running."""
-        # Clean up the CDP session if present.
         if hasattr(self, "_browser_cdp") and self._browser_cdp is not None:
             try:
                 self._browser_cdp.detach()
@@ -714,7 +728,6 @@ class CDPBrowserSession:
 
     def shutdown_client(self) -> None:
         """Stop only the local Playwright client (no browser interaction)."""
-        # Clean up the CDP session if present.
         if hasattr(self, "_browser_cdp") and self._browser_cdp is not None:
             try:
                 self._browser_cdp.detach()
@@ -737,7 +750,6 @@ class CDPBrowserSession:
         for this profile so the next open() starts a fresh browser instead of
         re-attaching to the terminated one.
         """
-        # Clean up the CDP session if present.
         if hasattr(self, "_browser_cdp") and self._browser_cdp is not None:
             try:
                 self._browser_cdp.detach()
