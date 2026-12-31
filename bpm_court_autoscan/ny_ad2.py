@@ -79,6 +79,225 @@ class InlinePdf:
     suggested_filename: str
 
 
+def normalize_ny_docket(docket: str) -> str:
+    """Normalize consolidated NY dockets before searching NYSCEF.
+
+    NYSCEF expects the base docket number, not the consolidated suffix.
+    Examples:
+        "2024-03815+1" -> "2024-03815"
+        "2025-12345" -> "2025-12345"
+    """
+    # Remove any consolidated suffix (e.g., "+1", "+2", etc.)
+    # NYSCEF dockets can have suffixes like "+1" for consolidated cases
+    if "+" in docket:
+        docket = docket.split("+")[0].strip()
+    return docket
+
+
+# ============================================================================
+# NY Document Classification Constants (BPM Job Aid Rules)
+# ============================================================================
+
+NY_TARGET_DOCUMENTS = [
+    # Reply briefs ordered FIRST (before generic briefs)
+    "REPLY BRIEF",
+    "REPLY BRIEF FOR",
+
+    # Appellant briefs (multiple NYSCEF phrasings)
+    "BRIEF FOR PLAINTIFF-APPELLANT",
+    "BRIEF FOR DEFENDANT-APPELLANT",
+    "BRIEF FOR APPELLANT",
+    "APPELLANT'S BRIEF",
+    "APPELLANT BRIEF",
+    "PLAINTIFF-APPELLANT'S BRIEF",
+    "DEFENDANT-APPELLANT'S BRIEF",
+
+    # Appellee/Respondent briefs (multiple NYSCEF phrasings)
+    "BRIEF FOR PLAINTIFF-RESPONDENT",
+    "BRIEF FOR DEFENDANT-RESPONDENT",
+    "BRIEF FOR APPELLEE",
+    "BRIEF FOR RESPONDENT",
+    "APPELLEE'S BRIEF",
+    "APPELLEE BRIEF",
+    "RESPONDENT'S BRIEF",
+    "PLAINTIFF-RESPONDENT'S BRIEF",
+    "DEFENDANT-RESPONDENT'S BRIEF",
+
+    # Petitioner briefs
+    "BRIEF FOR PETITIONER",
+    "PETITIONER'S BRIEF",
+    "PETITIONER BRIEF",
+
+    # Generic brief patterns (word boundary matching)
+    "BRIEF",
+
+    # Other target brief types
+    "AMICUS BRIEF",
+    "AMICUS CURIAE BRIEF",
+    "CROSS-APPELLANT BRIEF",
+    "CROSS-APPEAL BRIEF",
+    "SUPPLEMENTAL BRIEF",
+    "ANDERS BRIEF",
+    "INTERVENOR BRIEF",
+    "LETTER BRIEF",
+
+    # Motions and applications
+    "MOTION FOR RECONSIDERATION",
+    "MOTION FOR REHEARING",
+    "MOTION FOR REVIEW",
+    "APPLICATION FOR RECONSIDERATION",
+    "APPLICATION FOR REHEARING",
+    "APPLICATION FOR REVIEW",
+
+    # Petitions
+    "PETITION FOR HABEAS CORPUS",
+    "PETITION FOR CERTIORARI",
+    "PETITION FOR MANDAMUS",
+    "PETITION FOR REHEARING",
+    "PETITION FOR REVIEW",
+]
+
+# NYSCEF generic brief starts (for matching patterns like "BRIEF FOR...")
+NY_GENERIC_BRIEF_STARTS = [
+    "BRIEF FOR",
+    "BRIEF OF",
+    "BRIEF ON",
+]
+
+# Negative exclusions (BPM Job Aid rules - documents to SKIP)
+NY_NEGATIVE_EXCLUSIONS = [
+    # Core exclusions
+    "RECORD ON APPEAL",
+    "NOTICE OF APPEAL",
+    "INFORMATIONAL STATEMENT",
+    "AFFIDAVIT OF SERVICE",
+    "AFFIRMATION OF SERVICE",
+    "PROOF OF SERVICE",
+    "CONFIRMATION NOTICE",
+    "STIPULATION",
+    "NOTE OF ISSUE",
+
+    # Generic document types to exclude
+    "ORDER",
+    "DECISION",
+    "JUDGMENT",
+    "OPINION",
+    "ENTRY",
+    "NOTICE",
+    "CERTIFICATE",
+    "DECLARATION",
+    "APPENDIX",
+    "EXHIBIT",
+    "TRANSCRIPT",
+    "REPORT",
+    "REQUEST",
+    "CORRESPONDENCE",
+    "ENVELOPE",
+    "DOCKET STATEMENT",
+    "SUMMARY OF DOCKET",
+    "BRIEFING SCHEDULE",
+    "TRANSMITTAL",
+
+    # Specific motion exclusions
+    "MOTION TO DISMISS",
+    "MOTION TO WITHDRAW",
+    "MOTION TO STRIKE",
+    "MOTION FOR EXTENSION",
+    "EXTENSION OF TIME",
+    "EXT TO FILE",
+    "FOR EXT",
+    "AMENDED MOTION",
+    "LEAVE TO FILE",
+    "LEAVE TO APPEAL",
+    "TO AMEND",
+    "TO EXCEED PAGE",
+    "TO CONSOLIDATE",
+    "TO STAY",
+
+    # Other exclusions
+    "COMPLAINT",
+    "MEMORANDUM IN OPPOSITION",
+    "RESPONSE TO",
+    "OPPOSITION TO",
+    "OBJECTION TO",
+    "CONTRA",
+    "STRICKEN",
+    "SEALED",
+    "WITHDRAWN",
+    "REJECTED",
+    "DUPLICATE",
+    "ORAL ARGUMENT",
+]
+
+
+def ny_find_exclusion(text: str) -> str | None:
+    """
+    Check if document text matches any NY negative exclusion.
+
+    Returns the matched exclusion pattern if found, None otherwise.
+    Uses word boundary matching to avoid false positives.
+    """
+    text_upper = text.upper()
+
+    for exclusion in NY_NEGATIVE_EXCLUSIONS:
+        # Use word boundary regex to match exact words/phrases
+        # Escape special regex characters in the exclusion
+        escaped = re.escape(exclusion)
+        # Match with word boundaries on both sides
+        pattern = r'\b' + escaped + r'\b'
+        if re.search(pattern, text_upper):
+            return exclusion
+
+    # Special case: exclude any "LETTER" that is not a "LETTER BRIEF"
+    if "LETTER" in text_upper and "LETTER BRIEF" not in text_upper:
+        return "LETTER (not LETTER BRIEF)"
+
+    return None
+
+
+def ny_classify_document(text: str) -> str | None:
+    """
+    Classify a NYSCEF document row text and determine if it should be downloaded.
+
+    Returns:
+        - The matched target document type if it should be downloaded
+        - None if the document should be skipped (excluded or not a target)
+
+    Classification logic:
+    1. First check for negative exclusions (skip these)
+    2. Then check for target documents (download these)
+    3. Reply briefs are checked before generic briefs
+    """
+    text_upper = text.upper().strip()
+
+    # Step 1: Check for negative exclusions first
+    exclusion = ny_find_exclusion(text_upper)
+    if exclusion is not None:
+        logger.debug(f"NY document excluded by pattern '{exclusion}': {text}")
+        return None
+
+    # Step 2: Check for target documents (reply briefs first, then others)
+    for target in NY_TARGET_DOCUMENTS:
+        # Use word boundary regex for matching
+        escaped = re.escape(target)
+        pattern = r'\b' + escaped + r'\b'
+        if re.search(pattern, text_upper):
+            logger.debug(f"NY document matched target '{target}': {text}")
+            return target
+
+    # Step 3: Check for generic brief patterns (BRIEF FOR, BRIEF OF, BRIEF ON)
+    for brief_start in NY_GENERIC_BRIEF_STARTS:
+        if brief_start in text_upper:
+            # Check if it's followed by a party name (not an excluded term)
+            # This catches patterns like "BRIEF FOR PLAINTIFF" that aren't in our explicit list
+            logger.debug(f"NY document matched generic brief pattern '{brief_start}': {text}")
+            return f"{brief_start}..."
+
+    # Not a target document
+    logger.debug(f"NY document not classified as target: {text}")
+    return None
+
+
 class HumanVerificationRequired(RuntimeError):
     """Raised when a user must complete a site's verification before continuing."""
 
@@ -159,11 +378,15 @@ class NYAD2Adapter(CourtAdapter):
         headless: bool = False,
         on_human_verification: Callable[[str, Callable[[], bool]], bool] | None = None,
         on_log: Callable[[str], None] | None = None,
+        on_verification_started: Callable[[str], None] | None = None,
+        on_verification_cleared: Callable[[str], None] | None = None,
     ) -> None:
         self.config = config
         self.headless = headless
         self.on_human_verification = on_human_verification
         self.on_log = on_log
+        self.on_verification_started = on_verification_started
+        self.on_verification_cleared = on_verification_cleared
         self._pw: Any = None
         self._cdp_session: CDPBrowserSession | None = None
         self._browser: Browser | None = None
@@ -394,10 +617,9 @@ class NYAD2Adapter(CourtAdapter):
         """Re-attach to the running Chrome browser via CDP after manual verification.
 
         Connects to the existing browser on port 9222 and restores the page
-        reference so the normal flow can continue. Retries once: Chrome's CDP
-        endpoint can briefly refuse new connections right after the previous
-        Playwright driver exits ("browser was closed while connecting"), even
-        though the browser itself is healthy.
+        reference so the normal flow can continue. Creates a fresh Playwright
+        instance when the CDP session has been disconnected (e.g., by
+        _disconnect_cdp_clean during manual verification wait).
 
         Returns the new active page object selected by URL (preferring the
         handdowns.shtml tab if present).
@@ -410,32 +632,57 @@ class NYAD2Adapter(CourtAdapter):
             raise RuntimeError("CDP port unknown; cannot re-attach.")
         cdp_endpoint = f"http://127.0.0.1:{port}"
 
-        last_exc: Exception | None = None
-        for attempt in (1, 2):
-            # Always start a fresh Playwright driver for each attempt; a driver
-            # whose connection failed mid-handshake must not be reused.
+        # After _disconnect_cdp_clean(), the CDP session's Playwright instance is None.
+        # We must create a fresh sync_playwright() instance to reconnect.
+        if self._cdp_session.pw is None:
             pw = sync_playwright().start()
             try:
                 browser = pw.chromium.connect_over_cdp(cdp_endpoint)
                 self._cdp_session.pw = pw
                 self._cdp_session.browser = browser
-                last_exc = None
-                break
+                self._cdp_session.context = None  # Will be set below
+                self._browser = browser
+                self._pw = pw
+                self._cdp_mode = True
             except Exception as exc:
-                last_exc = exc
-                try:
-                    pw.stop()
-                except Exception:
-                    pass
-                if attempt == 1:
-                    self.on_log(
-                        f"CDP re-attach attempt failed ({exc}); retrying in 2s..."
-                    )
-                    time.sleep(2.0)
-        if last_exc is not None:
-            raise RuntimeError(
-                f"Failed to re-attach to Chrome over CDP after {cdp_endpoint}: {last_exc}"
-            ) from last_exc
+                raise RuntimeError(
+                    f"Failed to re-attach to Chrome over CDP after {cdp_endpoint}: {exc}"
+                ) from exc
+        else:
+            # Reuse existing connection - just refresh the context and page
+            self._browser = self._cdp_session.browser
+            self._pw = self._cdp_session.pw
+            self._cdp_mode = True
+
+        # Select the page whose URL contains nycourts.gov/courts/ad2/handdowns.shtml
+        # (or fall back to the first available page).
+        contexts = self._cdp_session.browser.contexts
+        if not contexts:
+            raise RuntimeError("No browser context available after re-attach.")
+
+        self._cdp_session.context = contexts[0]
+
+        pages = [p for p in contexts[0].pages if not p.is_closed()]
+        if not pages:
+            raise RuntimeError("No pages available after CDP re-attach.")
+
+        handdowns_page = None
+        for p in pages:
+            try:
+                if "nycourts.gov/courts/ad2/handdowns.shtml" in p.url.casefold():
+                    handdowns_page = p
+                    break
+            except Exception:
+                continue
+
+        self._page = handdowns_page if handdowns_page is not None else pages[0]
+        self._page.set_default_navigation_timeout(
+            int(self.config.get("timeouts_ms", {}).get("navigation", 30000))
+        )
+        self._page.set_default_timeout(
+            int(self.config.get("timeouts_ms", {}).get("action", 15000))
+        )
+        return self._page
 
         contexts = self._cdp_session.browser.contexts
         if not contexts:
@@ -692,6 +939,35 @@ class NYAD2Adapter(CourtAdapter):
         if not selector or str(selector).strip().upper() == "UNVERIFIED":
             return None
         return str(selector)
+
+    def _has_visible_case_search_form(self, page: Page) -> bool:
+        """Check if the Case Search form is visible and ready for input."""
+        try:
+            input_selector = self._nyscef_selector("case_search_input")
+            if input_selector is None:
+                return False
+            inputs = page.locator(input_selector)
+            if inputs.count() > 0 and inputs.first.is_visible():
+                # Verify no challenge iframe is visible
+                challenge_selectors = [
+                    "iframe[src*='challenges.cloudflare.com']",
+                    "iframe[title*='hcaptcha']",
+                    "iframe[title*='recaptcha']",
+                ]
+                for selector in challenge_selectors:
+                    iframes = page.locator(selector)
+                    if iframes.count() > 0:
+                        for i in range(iframes.count()):
+                            frame = iframes.nth(i)
+                            if frame.is_visible():
+                                # Check bounding rect to ensure it's actually visible (not hidden)
+                                box = frame.bounding_box()
+                                if box and box.get("width", 0) >= 50 and box.get("height", 0) >= 50:
+                                    return False
+                return True
+            return False
+        except PlaywrightError:
+            return False
 
     @staticmethod
     def _detect_verification_kind(page: Page) -> str | None:
@@ -1364,31 +1640,131 @@ class NYAD2Adapter(CourtAdapter):
 
     def _wait_for_document_list(self, page: Page) -> bool:
         """Wait until the Document List page is actually shown after clicking a
-        result: the verified document table has rows, or a 'Return to Search
-        Results' link is present."""
-        document_selector = self._nyscef_selector("document_link")
-        if not document_selector:
-            raise SelectorNotVerified("nyscef", ["document_link"])
+        result: the verified document table has rows, a 'Return to Search Results'
+        link is present, or a known-empty state ("No documents", "Sealed", "Restricted")
+        is detected.
+
+        Gives the table a generous wait with one reload attempt before failing —
+        NYSCEF sometimes needs extra time to render the document list after case
+        search results load. Also checks for Cloudflare/hCaptcha challenges that
+        may appear after clicking a case link, and detects genuinely empty/restricted
+        / sealed cases instead of timing out as an error.
+
+        Returns True when a document list (with or without documents) is confirmed,
+        or when an empty/sealed/restricted state is identified.
+        Returns False only when a genuine load failure occurs.
+        """
+        # ---- Multi-fallback selector: try documented_link first, then body patterns ----
         navigation_timeout = int(
             self.config.get("timeouts_ms", {}).get("navigation", 30000)
         )
         deadline = time.monotonic() + navigation_timeout / 1000
+        reload_attempted = False
+
+        # Body-text keywords that signal an empty / restricted / sealed state
+        empty_keywords = {"no documents", "sealed", "restricted", "no brief available"}
+
         while time.monotonic() < deadline:
+            # --- FIX 2a: Check for Cloudflare/hCaptcha challenges that may appear
+            # --- after clicking a case link. If detected, stop waiting and let
+            # --- the caller re-enter the verification wait loop.
             if self._has_visible_captcha(page):
                 return False
+
+            # --- FIX 2b: Try the documented_link selector first (if configured) ----
+            document_selector = self._nyscef_selector("document_link")
+            tried_selector = False
+            if document_selector:
+                try:
+                    docs = page.locator(document_selector)
+                    if docs.count() > 0:
+                        # At least one document link found — document list is loaded
+                        return True
+                except PlaywrightError:
+                    pass
+                tried_selector = True
+
+            # --- FIX 2c: Fallback — check body text for known patterns ----
             try:
-                docs = page.locator(document_selector)
-                if docs.count():
-                    return True
                 body_text = (page.locator("body").inner_text() or "").lower()
-            except PlaywrightError as exc:
-                if self._is_navigation_context_error(exc):
-                    page.wait_for_timeout(250)
-                    continue
-                raise
+            except PlaywrightError:
+                body_text = ""
+
+            # Check for empty/restricted/sealed states
+            for kw in empty_keywords:
+                if kw in body_text:
+                    # Genuine empty state — not an error, just no briefs to download
+                    logger.info(
+                        "Case %s has no downloadable documents (keyword: %s)",
+                        self._current_docket or "?",
+                        kw,
+                    )
+                    return True
+
+            # Check for "Return to Search Results" link (confirms document page loaded)
             if "return to search results" in body_text:
                 return True
+
+            # Check for document table rows containing #, Document, Filed By, Status
+            doc_row_keywords = ["#", "document", "filed by", "status"]
+            doc_row_count = 0
+            # Try generic row selectors as fallback when documented_link isn't available
+            for sel in ["table tr", "tr"]:
+                try:
+                    rows = page.locator(sel).all()
+                    if rows:
+                        for row in rows:
+                            try:
+                                row_text = (row.inner_text() or "").lower()
+                                if any(kw in row_text for kw in doc_row_keywords):
+                                    doc_row_count += 1
+                            except PlaywrightError:
+                                continue
+                        if doc_row_count > 0:
+                            return True
+                except PlaywrightError:
+                    continue
+
+            # --- FIX 2d: One reload attempt if list still hasn't appeared past halfway ----
+            if not reload_attempted and time.monotonic() > deadline / 2:
+                try:
+                    page.reload(wait_until="domcontentloaded")
+                    page.wait_for_timeout(1000)
+                    reload_attempted = True
+                    # After reload, restart the loop — re-check captchas and selectors
+                    continue
+                except PlaywrightError:
+                    pass
             page.wait_for_timeout(250)
+
+        # Final attempt after timeout — one more check with longer pause
+        page.wait_for_timeout(500)
+        # Re-check with the documented_link selector one last time
+        document_selector = self._nyscef_selector("document_link")
+        if document_selector:
+            try:
+                docs = page.locator(document_selector)
+                if docs.count() > 0:
+                    return True
+            except PlaywrightError:
+                pass
+        # Final body-text check for empty/sealed states
+        try:
+            body_text = (page.locator("body").inner_text() or "").lower()
+        except PlaywrightError:
+            body_text = ""
+        for kw in empty_keywords:
+            if kw in body_text:
+                logger.info(
+                    "Case %s final check: no downloadable documents (keyword: %s)",
+                    self._current_docket or "?",
+                    kw,
+                )
+                return True
+        # Check for "Return to Search Results" one more time
+        if "return to search results" in body_text:
+            return True
+
         return False
 
     @staticmethod
@@ -1410,11 +1786,10 @@ class NYAD2Adapter(CourtAdapter):
         while time.monotonic() < deadline:
             kind = self._detect_verification_kind(page)
             if kind is not None:
-                if verification_attempted:
-                    raise HumanVerificationRequired(
-                        "NYSCEF still shows hCaptcha after manual verification; "
-                        "stopping without retrying."
-                    )
+                # Emit verification_required signal so GUI updates to "Waiting for captcha"
+                if self.on_verification_started is not None:
+                    self.on_verification_started("hCaptcha" if kind == "hcaptcha" else "Cloudflare verification")
+
                 verification_attempted = True
                 logger.info("Waiting for %s verification on %s...", kind, docket)
 
@@ -1445,23 +1820,47 @@ class NYAD2Adapter(CourtAdapter):
                         title = tab.get("title", "")
                         url_val = tab.get("url", "")
                         if self.on_log is not None:
-                            self.on_log(
-                                f"Waiting for manual Cloudflare verification — "
-                                f"tab title: {title!r}, url: {url_val}"
+                            # Detect challenge type for proper labeling
+                            is_cloudflare = (
+                                "challenges.cloudflare.com" in url_val.casefold()
+                                or "just a moment" in title.casefold()
                             )
+                            is_hcaptcha = "captcha" in title.casefold()
+                            # Only log as waiting if there's actually a challenge;
+                            # if we're already on CaseSearch (title='Case Search'),
+                            # skip the log to avoid misleading "Waiting for hCaptcha"
+                            if is_cloudflare or is_hcaptcha:
+                                kind_label = "Cloudflare verification" if is_cloudflare else "hCaptcha"
+                                self.on_log(
+                                    f"Waiting for {kind_label} — "
+                                    f"tab title: {title!r}, url: {url_val}"
+                                )
 
                         # Stop waiting when the challenge is gone
-                        if (
-                            "just a moment" not in title.casefold()
-                            and "challenges.cloudflare.com" not in url_val.casefold()
-                        ):
+                        is_cloudflare = (
+                            "challenges.cloudflare.com" in url_val.casefold()
+                            or "just a moment" in title.casefold()
+                        )
+                        is_hcaptcha = "captcha" in title.casefold()
+                        if not is_cloudflare and not is_hcaptcha and "nyscef" in url_val.casefold():
                             break
                     time.sleep(3)
                 # -------------------------------------------------------
 
+                # Emit verification_cleared signal so GUI updates back to "Scanning"
+                if self.on_verification_cleared is not None:
+                    self.on_verification_cleared("hCaptcha" if kind == "hcaptcha" else "Cloudflare verification")
+
                 # 3. Re-attach CDP to the now-cleared tab and get the NEW page object
                 logger.info("Verification completed — reattaching for fresh page object...")
                 page = self._reattach_cdp()
+
+                # Wait 3 seconds and verify the Case Search form is visible before continuing
+                time.sleep(3.0)
+                if not self._has_visible_case_search_form(page):
+                    logger.warning("Case Search form not visible after verification; waiting longer...")
+                    page.wait_for_timeout(2000)
+
                 continue
 
             inputs = page.locator(selector)
@@ -1472,6 +1871,8 @@ class NYAD2Adapter(CourtAdapter):
 
     def search(self, docket: str) -> bool:
         """Search NYSCEF, pausing for one manual challenge and stopping on recurrence."""
+        # Normalize consolidated dockets before searching NYSCEF
+        docket = normalize_ny_docket(docket)
         self._current_docket = docket
         selectors = self._nyscef_selectors()
         page = self._require_page()
@@ -1503,6 +1904,9 @@ class NYAD2Adapter(CourtAdapter):
         verification_attempted = self._wait_for_search_input(
             page, docket, selectors["case_search_input"]
         )
+        # After verification, _wait_for_search_input() reattaches and gets a fresh page.
+        # Re-read self._page so we don't use a stale page object from the old instance.
+        page = self._require_page()
         page.locator(selectors["case_search_input"]).fill(docket)
         self._select_search_county(page)
         submit_selector = selectors["case_search_submit"]
@@ -1542,12 +1946,49 @@ class NYAD2Adapter(CourtAdapter):
         while True:
             result = self._matching_nyscef_result(page, docket)
             if result is not None:
+                # --- FIX 1: Wait for real navigation after clicking the case link ---
+                # Get the link's href before clicking, so we can retry or navigate
+                # directly if the click doesn't trigger a navigation event.
+                link_href = None
+                try:
+                    link_href = result.get_attribute("href")
+                except PlaywrightError:
+                    pass
+
                 result.click()
-                page.wait_for_load_state("domcontentloaded")
-                if not self._wait_for_document_list(page):
-                    raise PlaywrightError(
-                        "NYSCEF Document List did not load after opening the case."
+                # Wait for navigation away from CaseSearchResults; give it a
+                # generous cap so slow NYSCEF responses don't immediately timeout.
+                try:
+                    page.wait_for_load_state(
+                        "domcontentloaded", timeout=15000
                     )
+                except PlaywrightTimeoutError:
+                    # Slow load — don't fail immediately; try navigating directly
+                    # to the saved href if we captured one.
+                    if link_href and "nyscef" in link_href.casefold():
+                        try:
+                            page.goto(link_href, wait_until="domcontentloaded", timeout=20000)
+                        except PlaywrightError:
+                            pass  # fall through to document list wait below
+
+                # --- FIX 3: Retry once on transient failure before marking as ERROR ----
+                if not self._wait_for_document_list(page):
+                    # First attempt failed — log a retry message and reload the page once
+                    logger.info(
+                        "Document list failed to load for %s — retrying once with reload",
+                        self._current_docket or "?",
+                    )
+                    try:
+                        page.reload(wait_until="domcontentloaded")
+                        page.wait_for_timeout(1500)  # Give it time to render after reload
+                    except PlaywrightError:
+                        pass  # Reload failed — fall through to the error below
+
+                    # Second attempt
+                    if not self._wait_for_document_list(page):
+                        raise PlaywrightError(
+                            "NYSCEF Document List did not load after opening the case."
+                        )
                 return True
 
             kind = self._detect_verification_kind(page)
@@ -1579,10 +2020,48 @@ class NYAD2Adapter(CourtAdapter):
                     )
                 return False
             if verification_attempted:
-                raise HumanVerificationRequired(
-                    "NYSCEF displayed hCaptcha again after manual verification; "
-                    "stopping without retrying."
-                )
+                logger.info("hCaptcha re-appeared on %s — re-entering verification wait", docket)
+                # Instead of aborting, loop back to re-verify. The GUI will emit
+                # verification_required with a "captcha" label; the human solves it,
+                # then the docket is retried cleanly.
+                self._disconnect_cdp_clean()
+                # Poll /json/list until the challenge clears and we're on CaseSearch
+                port = self._cdp_session.port
+                while True:
+                    try:
+                        data = urllib.request.urlopen(
+                            f"http://127.0.0.1:{port}/json/list", timeout=5.0
+                        ).read()
+                        tabs = json.loads(data.decode("utf-8"))
+                    except Exception:
+                        tabs = []
+                    if tabs:
+                        tab = tabs[0]
+                        for t in tabs:
+                            if "nyscef" in t.get("url", "").lower() and "casesearch" in t.get("url", "").lower():
+                                tab = t
+                                break
+                        title = tab.get("title", "")
+                        url_val = tab.get("url", "")
+                        # Stop waiting when challenge is gone AND we're on a CaseSearch page
+                        if (
+                            "just a moment" not in title.casefold()
+                            and "challenges.cloudflare.com" not in url_val.casefold()
+                            and "nyscef" in url_val.casefold()
+                        ):
+                            break
+                    time.sleep(3)
+                # -------------------------------------------------------
+                page = self._reattach_cdp()
+                time.sleep(3.0)
+                if not self._has_visible_case_search_form(page):
+                    logger.warning("Case Search form not visible after re-verification; waiting longer...")
+                    page.wait_for_timeout(2000)
+                verification_attempted = False
+                post_submit_verification = False
+                # Fall through to the match loop below; do NOT raise
+                continue
+
             if post_submit_verification and time.monotonic() >= deadline:
                 raise HumanVerificationRequired(
                     "NYSCEF cleared hCaptcha but no case result was confirmed; "
@@ -1590,6 +2069,10 @@ class NYAD2Adapter(CourtAdapter):
                 )
             if not post_submit_verification and time.monotonic() >= deadline:
                 return False
+
+            # Emit verification_required signal so GUI updates to "Waiting for captcha"
+            if self.on_verification_started is not None:
+                self.on_verification_started("hCaptcha" if kind == "hcaptcha" else "Cloudflare verification")
 
             verification_attempted = True
             post_submit_verification = True
@@ -1626,20 +2109,30 @@ class NYAD2Adapter(CourtAdapter):
                     title = tab.get("title", "")
                     url_val = tab.get("url", "")
                     if self.on_log is not None:
+                        kind_label = "Cloudflare verification" if (
+                            "challenges.cloudflare.com" in url_val.casefold()
+                            or "just a moment" in title.casefold()
+                        ) else "hCaptcha"
                         self.on_log(
-                            f"Waiting for manual Cloudflare verification — "
+                            f"Waiting for {kind_label} — "
                             f"tab title: {title!r}, url: {url_val}"
                         )
 
                     # Stop waiting when the challenge is gone and we're back on CaseSearch
-                    if (
-                        "just a moment" not in title.casefold()
-                        and "challenges.cloudflare.com" not in url_val.casefold()
-                        and "nyscef" in url_val.casefold()
-                    ):
+                    # Detect challenge type for proper labeling
+                    is_cloudflare = (
+                        "challenges.cloudflare.com" in url_val.casefold()
+                        or "just a moment" in title.casefold()
+                    )
+                    is_hcaptcha = "captcha" in title.casefold()
+                    if not is_cloudflare and not is_hcaptcha and "nyscef" in url_val.casefold():
                         break
                 time.sleep(3)
             # -------------------------------------------------------
+
+            # Emit verification_cleared signal so GUI updates back to "Scanning"
+            if self.on_verification_cleared is not None:
+                self.on_verification_cleared("hCaptcha" if kind == "hcaptcha" else "Cloudflare verification")
 
             # 3. Re-attach CDP to the now-cleared tab and get the NEW page object
             logger.info("Verification completed — reattaching for fresh page object...")
@@ -1680,13 +2173,20 @@ class NYAD2Adapter(CourtAdapter):
             title = (loc.inner_text() or "").strip()
             if is_deleted_title(title):
                 continue
-            if is_brief_title(
-                title,
-                include_any=include_any,
-                exclude_any=exclude_any,
-                target_any=target_any,
-            ):
-                matched.append((title, loc))
+
+            # Apply strict NY document classification BEFORE clicking/downloading
+            # This filters out non-target documents (exclusions) and ensures only
+            # target documents (briefs, motions, petitions) are downloaded
+            # Use ny_classify_document() directly — it already enforces all strict
+            # exclusions and target rules, so we don't need the legacy is_brief_title() gate
+            classification = ny_classify_document(title)
+            if classification is None:
+                logger.info(f"NY document skipped by classifier: {title}")
+                continue
+
+            # Document passed classification — log the matched target and add to matched list
+            logger.info(f"NY document matched target '{classification}': {title}")
+            matched.append((title, loc))
         return matched
 
     _IN_PAGE_FETCH_JS = """

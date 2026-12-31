@@ -115,6 +115,8 @@ def _adapter_context(
     headless: bool,
     on_human_verification: Callable[[str, Callable[[], bool]], bool] | None = None,
     on_log: LogCallback | None = None,
+    on_verification_started: Callable[[str], None] | None = None,
+    on_verification_cleared: Callable[[str], None] | None = None,
 ) -> Iterator[Any]:
     if adapter is not None:
         yield adapter
@@ -124,6 +126,8 @@ def _adapter_context(
         headless=headless,
         on_human_verification=on_human_verification,
         on_log=on_log,
+        on_verification_started=on_verification_started,
+        on_verification_cleared=on_verification_cleared,
     )
     try:
         yield owned
@@ -168,10 +172,13 @@ def fetch_available_months(
     adapter: Any | None = None,
     on_human_verification: Callable[[str, Callable[[], bool]], bool] | None = None,
     on_log: LogCallback | None = None,
+    on_verification_started: Callable[[str], None] | None = None,
+    on_verification_cleared: Callable[[str], None] | None = None,
 ) -> list[MonthOption]:
     """Fetch months from the live handdowns page, auto-discovering its links when needed."""
     with _adapter_context(
-        adapter, config, headless, on_human_verification, on_log
+        adapter, config, headless, on_human_verification, on_log,
+        on_verification_started, on_verification_cleared,
     ) as active_adapter:
         return active_adapter.fetch_available_months()
 
@@ -183,10 +190,13 @@ def list_month_documents(
     adapter: Any | None = None,
     on_human_verification: Callable[[str, Callable[[], bool]], bool] | None = None,
     on_log: LogCallback | None = None,
+    on_verification_started: Callable[[str], None] | None = None,
+    on_verification_cleared: Callable[[str], None] | None = None,
 ) -> list[HandDown]:
     """List motion lists and decisions for a selected month."""
     with _adapter_context(
-        adapter, config, headless, on_human_verification, on_log
+        adapter, config, headless, on_human_verification, on_log,
+        on_verification_started, on_verification_cleared,
     ) as active_adapter:
         return active_adapter.list_handdown_documents(month)
 
@@ -199,6 +209,8 @@ def retrieve_all_months_documents(
     on_log: LogCallback | None = None,
     on_state_updated: StateCallback | None = None,
     on_human_verification: Callable[[str, Callable[[], bool]], bool] | None = None,
+    on_verification_started: Callable[[str], None] | None = None,
+    on_verification_cleared: Callable[[str], None] | None = None,
 ) -> dict[str, dict[str, Any]]:
     """Refresh document listings for months and cache them.
 
@@ -225,7 +237,8 @@ def retrieve_all_months_documents(
     state_dir = paths["state_dir"]
 
     with _adapter_context(
-        adapter, config, headless, on_human_verification, on_log
+        adapter, config, headless, on_human_verification, on_log,
+        on_verification_started, on_verification_cleared,
     ) as active_adapter:
         from bpm_court_autoscan.browser_session import profile_busy
 
@@ -324,6 +337,8 @@ def scan_month(
     on_state_updated: StateCallback | None = None,
     on_human_verification: Callable[[str, Callable[[], bool]], bool] | None = None,
     download: bool = True,
+    on_verification_started: Callable[[str], None] | None = None,
+    on_verification_cleared: Callable[[str], None] | None = None,
 ) -> ScanSummary:
     """Scan selected handdown documents, all for the month (selected_documents=None), or manual dockets.
 
@@ -359,7 +374,8 @@ def scan_month(
     from bpm_court_autoscan.browser_session import profile_busy
     with profile_busy(ny_ad2_chrome_profile_dir()):
         with _adapter_context(
-            adapter, config, headless, on_human_verification, on_log
+            adapter, config, headless, on_human_verification, on_log,
+            on_verification_started, on_verification_cleared,
         ) as active_adapter:
             work_items: list[tuple[str, str, str, str]] = []  # (source_doc, source_date, docket, title)
     
@@ -867,6 +883,8 @@ def download_hits(
     on_status: StatusCallback | None = None,
     on_state_updated: StateCallback | None = None,
     on_human_verification: VerificationCallback | None = None,
+    on_verification_started: Callable[[str], None] | None = None,
+    on_verification_cleared: Callable[[str], None] | None = None,
 ) -> DownloadSummary:
     """Download brief PDFs for selected matched dockets (or all pending matches for the month)."""
     if adapter is None:
@@ -919,7 +937,8 @@ def download_hits(
     _emit(on_progress, 0, summary.total_dockets, "")
 
     with _adapter_context(
-        adapter, config, headless, on_human_verification, on_log
+        adapter, config, headless, on_human_verification, on_log,
+        on_verification_started, on_verification_cleared,
     ) as active_adapter:
         from bpm_court_autoscan.browser_session import profile_busy
 

@@ -265,6 +265,8 @@ class MonthBrowserWorker(QThread):
             headless=False,
             on_human_verification=self.wait_for_manual_verification,
             on_log=self.log_message.emit,
+            on_verification_started=lambda kind: self.verification_required.emit(kind),
+            on_verification_cleared=lambda kind: self.verification_cleared.emit(kind),
         )
         try:
             adapter.open()
@@ -336,6 +338,8 @@ class ConnectBrowserWorker(QThread):
             headless=False,
             on_human_verification=self.wait_for_manual_verification,
             on_log=self.log_message.emit,
+            on_verification_started=lambda kind: self.verification_required.emit(kind),
+            on_verification_cleared=lambda kind: self.verification_cleared.emit(kind),
         )
         self.adapter = adapter
         page = None
@@ -567,6 +571,8 @@ def make_fetch_months_worker(config: dict[str, Any], parent: Any = None) -> Coll
                 config,
                 on_human_verification=worker.wait_for_manual_verification,
                 on_log=worker.log_message.emit,
+                on_verification_started=lambda kind: worker.verification_required.emit(kind),
+                on_verification_cleared=lambda kind: worker.verification_cleared.emit(kind),
             )
         except SelectorNotVerified as exc:
             _on_selector_not_verified(exc)
@@ -595,6 +601,8 @@ def make_load_documents_worker(
             month,
             on_human_verification=worker.wait_for_manual_verification,
             on_log=worker.log_message.emit,
+            on_verification_started=lambda kind: worker.verification_required.emit(kind),
+            on_verification_cleared=lambda kind: worker.verification_cleared.emit(kind),
         )
 
     worker = CollectorWorker(task, parent=parent)
@@ -626,6 +634,8 @@ def make_scan_worker(
             on_status=w.status_changed.emit,
             on_state_updated=w.state_updated.emit,
             on_human_verification=w.wait_for_manual_verification,
+            on_verification_started=lambda kind: w.verification_required.emit(kind),
+            on_verification_cleared=lambda kind: w.verification_cleared.emit(kind),
         )
 
     worker = CollectorWorker(task, parent=parent)
@@ -653,6 +663,8 @@ def make_download_worker(
             on_status=w.status_changed.emit,
             on_state_updated=w.state_updated.emit,
             on_human_verification=w.wait_for_manual_verification,
+            on_verification_started=lambda kind: w.verification_required.emit(kind),
+            on_verification_cleared=lambda kind: w.verification_cleared.emit(kind),
         )
 
     worker = CollectorWorker(task, parent=parent)

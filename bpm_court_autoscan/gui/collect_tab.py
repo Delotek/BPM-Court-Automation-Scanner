@@ -717,7 +717,8 @@ class CollectTab(QWidget):
         doc_header = self.doc_table.horizontalHeader()
         doc_header.setMinimumSectionSize(32)
         doc_header.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
-        doc_header.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        doc_header.setSectionResizeMode(1, QHeaderView.ResizeMode.Fixed)
+        self.doc_table.setColumnWidth(1, scale_px(100))
         doc_header.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         doc_header.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         doc_header.setStretchLastSection(True)
@@ -2426,21 +2427,25 @@ class CollectTab(QWidget):
 
     def _on_verification_required(self, location: str) -> None:
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        loc_lower = location.lower()
-        if location == "the handdowns page":
+        loc_lower = location.casefold()
+
+        # Detect challenge type from location string
+        # "captcha", "hcaptcha", "recaptcha" → captcha
+        # Otherwise (Cloudflare, handdowns, verification) → verification
+        if "captcha" in loc_lower or "hcaptcha" in loc_lower or "recaptcha" in loc_lower:
+            self._verification_label = "Waiting for captcha"
+            message = (
+                f"Manual captcha verification is waiting on {location}. Complete it in the "
+                "visible browser; the task will resume automatically.\n\n"
+                + MANUAL_VERIFICATION_REQUIRED_MESSAGE
+            )
+        else:
             self._verification_label = "Waiting for verification"
             message = (
-                "Cloudflare is checking the handdowns page automatically; no checkbox may "
+                "Cloudflare is checking the page automatically; no checkbox may "
                 "appear. Wait for the page to load and the task to resume. If it stays on "
                 "“Performing security verification”, stop the task and try the site in "
                 "Google Chrome, or contact NY Courts support."
-            )
-        else:
-            self._verification_label = "Waiting for hCaptcha"
-            message = (
-                f"Manual security verification is waiting on {location}. Complete it in the "
-                "visible browser; the task will resume automatically.\n\n"
-                + MANUAL_VERIFICATION_REQUIRED_MESSAGE
             )
         self.append_log(f"[{timestamp}] {message}", "WARNING")
         if self._active_mode in {"scanning", "downloading"}:
