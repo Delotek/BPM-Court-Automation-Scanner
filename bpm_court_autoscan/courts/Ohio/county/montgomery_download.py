@@ -217,6 +217,9 @@ _NEGATIVE_EXCLUSIONS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("WITHDRAWN", re.compile(r"\bWITHDRAWN\b")),
     ("REJECTED", re.compile(r"\bREJECTED\b")),
     ("DUPLICATE", re.compile(r"\bDUPLICATE\b")),
+    ("ORAL ARGUMENT", re.compile(r"\bORAL\s+ARGUMENT\b")),
+    ("MOTION FOR ORAL ARGUMENT", re.compile(r"\bMOTION\s+FOR\s+ORAL\s+ARGUMENT\b")),
+    ("REQUEST FOR ORAL ARGUMENT", re.compile(r"\bREQUEST\s+FOR\s+ORAL\s+ARGUMENT\b")),
 )
 
 _LETTER_PATTERN = re.compile(r"\bLETTER\b")
@@ -2314,6 +2317,21 @@ def download_montgomery_briefs(
                     # Brief of Appellant)") before clicking DOWNLOAD.
                     if not _verify_pdf_page1(case_page, entry, log):
                         continue
+                    # Log the exact docket entry text before downloading,
+                    # so we can immediately verify every download matches
+                    # its intended filename.
+                    # Re-extract row text from the entry's locator (same logic as
+                    # _collect_target_documents) to get date + description.
+                    try:
+                        row = entry["locator"].locator("xpath=ancestor::tr[1]")
+                        row_text = row.inner_text(timeout=2000) if row.count() else ""
+                    except Exception:  # noqa: BLE001 - row may detach
+                        row_text = ""
+                    doc_type_line, headline = _extract_entry_title(row_text)
+                    log(
+                        f"[DOWNLOAD_ENTRY] docket entry — date: {doc_type_line}, "
+                        f"description: {headline}, document_type: {doc_label}"
+                    )
                     try:
                         res = _download_entry(
                             case_page, current_out, entry["locator"], filename, log,
