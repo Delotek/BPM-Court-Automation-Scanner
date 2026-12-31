@@ -363,6 +363,19 @@ class Oh2ndCollectPanel(QWidget):
         self._last_elapsed_seconds: float = 0.0
         self._active_county_label: str = ""
         self._dl_total: int = 0
+        # Live per-case counters for the Scan & Download progress card.
+        self._downloaded_count: int = 0  # total BPM documents across cases
+        self._no_match_count: int = 0    # cases with 0 docs and no error
+        self._failed_count: int = 0      # cases that errored
+        self._dl_processed: int = 0      # cases finished (all statuses)
+        self._dl_active: bool = False
+        # Live BPM breakdown by document type (hover tooltip on the BPM pill).
+        # Keyed by docket so a re-emitted case_result replaces (never
+        # double-counts) that case's previous breakdown.
+        self._dl_doc_types: dict[str, tuple[int, int, int]] = {}  # docket -> (briefs, pleadings, motions)
+        self._dl_briefs: int = 0
+        self._dl_pleadings: int = 0
+        self._dl_motions: int = 0
         self._elapsed_timer = QTimer(self)
         self._elapsed_timer.setInterval(1000)
         self._elapsed_timer.timeout.connect(self._tick_elapsed)
@@ -390,7 +403,7 @@ class Oh2ndCollectPanel(QWidget):
         left_layout.setContentsMargins(14, 14, 14, 14)
         left_layout.setSpacing(10)
 
-        pill = QLabel("1. Search Filters & Opinions (Supreme Court of Ohio)")
+        pill = QLabel("2. Search Filters & Opinions (Supreme Court of Ohio)")
         pill.setObjectName("StepGuidePill")
         left_layout.addWidget(pill)
 
@@ -574,6 +587,9 @@ class Oh2ndCollectPanel(QWidget):
             setattr(self, attr, pill_lbl)
             pills_row.addWidget(pill_lbl, 1)
 
+        # Live BPM breakdown tooltip (replaces the static hint on the BPM pill).
+        self._update_bpm_tooltip()
+
         progress_layout.addLayout(pills_row)
         left_layout.addWidget(progress_card)
 
@@ -590,7 +606,7 @@ class Oh2ndCollectPanel(QWidget):
         right_layout.setContentsMargins(14, 14, 14, 14)
         right_layout.setSpacing(10)
 
-        right_pill = QLabel("2. Collected Court Records & Opinions")
+        right_pill = QLabel("3. Collected Court Records & Opinions")
         right_pill.setObjectName("StepGuidePill")
         right_layout.addWidget(right_pill)
 
@@ -886,11 +902,24 @@ class Oh2ndCollectPanel(QWidget):
             self._active_county_label = self.county.currentText().strip() or "Ohio"
 
         self._dl_total = len(cases)
+        self._dl_active = True
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.pill_downloaded.setText("0 BPM")
         self.pill_no_match.setText("0 No Match")
         self.pill_failed.setText("0 Failed")
+
+        # Initialize running per-case counts for live updates.
+        self._downloaded_count = 0  # total BPM docs downloaded across all cases
+        self._no_match_count = 0     # cases with 0 docs and no error
+        self._failed_count = 0       # cases that errored
+        self._dl_processed = 0       # cases finished (all statuses)
+        # Reset the type breakdown and refresh the BPM pill tooltip.
+        self._dl_doc_types = {}
+        self._dl_briefs = 0
+        self._dl_pleadings = 0
+        self._dl_motions = 0
+        self._update_bpm_tooltip()
 
         county_name = str(cases[0].get("county") or self._active_county_label).strip()
         output_dir = str(ohio_dir())
@@ -916,21 +945,70 @@ class Oh2ndCollectPanel(QWidget):
         self._worker.case_result.connect(self._on_case_result_from_ohio)
         self._worker.finished_result.connect(self._on_download_done)
         self._worker.failed.connect(self._on_failed)
+        # QThread.finished fires on EVERY exit path (complete, stop, error) —
+        # use it to finalize partial counts when the run ended without
+        # finished_result (e.g. user pressed Stop).
+        self._worker.finished.connect(self._on_download_worker_exited)
+        self._worker.log_message.connect(self._on_download_activity)
         if self.on_status is not None:
             self._worker.log_message.connect(
                 lambda msg, _status="INFO": self.on_status(msg)
             )
         self._worker.start()
 
+    def _on_download_activity(self, msg: str, _status: str = "INFO") -> None:
+        """Show the current case/action in the compact Activity line."""
+        if not self._dl_active:
+            return
+        text = str(msg or "").strip()
+        if not text:
+            return
+        # Keep it concise so it fits the compact activity box.
+        if len(text) > 110:
+            text = text[:107] + "…"
+        self.progress_label.setText(
+            "<span style='color:#e2e8f0; font-weight:600;'>Activity:</span> "
+            f"<span style='color:#34d399;'>{text}</span>"
+        )
+
+    def _on_download_worker_exited(self) -> None:
+        """Finalize the progress card when the download worker thread exits.
+
+        Handles the Stop path: when the user stops the run, the worker exits
+        WITHOUT emitting finished_result, so this preserves the accurate
+        partial counts (BPM / No Match / Failed, elapsed, done/total) instead
+        of jumping to 100% / Complete.
+        """
+        if not self._dl_active:
+            return  # already finalized by _on_download_done / _on_failed
+        self._dl_active = False
+        self._busy = False
+        self._set_busy(False)
+        self._stop_elapsed()
+        label = getattr(self, "_active_county_label", "") or self.county.currentText().strip() or "Ohio"
+        total_cases = getattr(self, "_dl_total", 0)
+        self._set_progress_state(
+            "Stopped",
+            f"Stopped {label} collection — partial results preserved.",
+            dot_color="#f59e0b",
+            text_color="#fbbf24",
+            meta=(
+                f"{label} • {self._dl_processed}/{total_cases} cases"
+                if total_cases
+                else None
+            ),
+        )
+
     def _on_download_progress(self, value: int, total: int) -> None:
+        # The worker emits (percentage 0–100, 100) from _on_progress; the
+        # accurate per-case counts are tracked in _on_case_result_from_ohio.
+        # This handler only drives the progress bar — the meta label is kept
+        # in sync there so there is no rounding drift between the two.
+        if not self._dl_active:
+            return
         pct = max(0, min(100, int(value)))
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(pct)
-        label = getattr(self, "_active_county_label", "") or self.county.currentText().strip() or "Ohio"
-        done_cases = int(round((pct / 100.0) * total)) if total else 0
-        self.progress_meta_label.setText(
-            f"{label} • {done_cases}/{total} cases" if total else f"{label} • {pct}%"
-        )
 
     def _on_download_done(self, res: Any) -> None:
         self._busy = False
@@ -946,6 +1024,7 @@ class Oh2ndCollectPanel(QWidget):
         self.pill_downloaded.setText(f"{n_dl} BPM")
         self.pill_no_match.setText(f"{n_nm} No Match")
         self.pill_failed.setText(f"{n_fail} Failed")
+        self._dl_active = False
         self._set_progress_state(
             "Complete",
             f"Finished {label} BPM collection — {n_dl} BPM saved, {n_nm} no match, {n_fail} failed.",
@@ -953,10 +1032,22 @@ class Oh2ndCollectPanel(QWidget):
             text_color="#34d399",
             meta=f"{label} • {total}/{total} cases",
         )
+        # Refresh the breakdown tooltip with final counts BEFORE resetting
+        # live counters so a new run starts cleanly.
+        self._update_bpm_tooltip()
+        self._downloaded_count = 0
+        self._no_match_count = 0
+        self._failed_count = 0
+        self._dl_processed = 0
+        self._dl_doc_types = {}
 
     def _stop(self) -> None:
         if self._worker is not None and self._worker.isRunning():
+            # Keep _dl_active True so late case_result signals from the case
+            # in flight are still counted; _on_download_worker_exited
+            # finalizes with accurate partial counts when the thread exits.
             self._worker.requestInterruption()
+            self._worker.request_stop()
             self._set_progress_state(
                 "Stopping…",
                 "Stopping after the current Ohio case finishes…",
@@ -1169,6 +1260,8 @@ class Oh2ndCollectPanel(QWidget):
         )
 
     def _on_failed(self, msg: str) -> None:
+        was_download = self._dl_active
+        self._dl_active = False
         self._busy = False
         self._set_busy(False)
         self._stop_elapsed()
@@ -1184,13 +1277,23 @@ class Oh2ndCollectPanel(QWidget):
         self.load_btn.setToolTip(f"Load failed: {msg}")
         QTimer.singleShot(1200, self._reset_load_button)
         self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
+        if not was_download:
+            # Only reset the bar to 0 outside a download run — during a
+            # download, keep the bar where it was and preserve the counts of
+            # any cases completed before the failure.
+            self.progress_bar.setValue(0)
+        label = getattr(self, "_active_county_label", "") or self.county.currentText().strip() or "Ohio"
+        total_cases = getattr(self, "_dl_total", 0)
         self._set_progress_state(
             "Error",
             msg,
             dot_color="#ef4444",
             text_color="#f87171",
-            meta="Action failed",
+            meta=(
+                f"{label} • {self._dl_processed}/{total_cases} cases (stopped on error)"
+                if was_download and total_cases
+                else "Action failed"
+            ),
         )
         if self.on_status is not None:
             self.on_status(msg)
@@ -1398,6 +1501,69 @@ class Oh2ndCollectPanel(QWidget):
             self.docket_table.scrollToItem(case_item)
             break
 
+    @staticmethod
+    def _classify_bpm_doc(filename: str) -> str:
+        """Classify a downloaded PDF filename into Briefs / Pleadings / Motions.
+
+        Ohio downloads are named ``OHCoa_{case}_{DocLabel}.pdf`` where the
+        label comes from TARGET_DOCUMENTS in montgomery_download.py. We
+        isolate the doc label (the part after the case number), then match
+        case-insensitively, most specific family first:
+
+        - Briefs:     label contains "brief" (AppellantBrief,
+                      AppelleeReplyBrief, AmicusBrief, AndersBrief,
+                      LetterBrief, SupplementalBrief, ...).
+        - Pleadings:  label contains "petition" or "pleading"
+                      (PetitionForRehearing, PetitionForReview,
+                      PetitionForWritOfCertiorari, ...).
+        - Motions:    label contains "motion", "application", "memorandum",
+                      or starts with "response" (MotionForRehearing,
+                      MotionForReconsideration, MotionForReview,
+                      MemorandumInResponse, MemorandumInSupportOfJurisdiction,
+                      ApplicationForWritOfCertiorari, ...).
+
+        Genuinely unknown labels default to "Briefs" (BPM's primary
+        category) so the breakdown total always matches the pill count.
+        """
+        stem = str(filename or "").strip()
+        # Strip extension and any path; isolate the doc label after the case
+        # number: OHCoa_{case}_{Label}.pdf  ->  Label
+        name = stem.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+        if name.lower().endswith(".pdf"):
+            name = name[:-4]
+        parts = name.split("_", 2)
+        label = parts[2] if len(parts) >= 3 else name
+        low = label.lower()
+        if "brief" in low:
+            return "Briefs"
+        if "petition" in low or "pleading" in low:
+            return "Pleadings"
+        if (
+            "motion" in low
+            or "application" in low
+            or "memorandum" in low
+            or low.startswith("response")
+        ):
+            return "Motions"
+        # Unknown label: fall back to Briefs (BPM's primary category) so
+        # nothing is silently dropped from the breakdown.
+        return "Briefs"
+
+    def _update_bpm_tooltip(self) -> None:
+        """Live breakdown of downloaded PDFs by document type on the BPM pill."""
+        self.pill_downloaded.setToolTip(
+            f"{self._dl_briefs} Briefs   "
+            f"{self._dl_pleadings} Pleadings   "
+            f"{self._dl_motions} Motions"
+        )
+
+    def _recount_bpm_breakdown(self) -> None:
+        """Recompute _dl_briefs/_dl_pleadings/_dl_motions from _dl_doc_types."""
+        self._dl_briefs = sum(b for b, _p, _m in self._dl_doc_types.values())
+        self._dl_pleadings = sum(p for _b, p, _m in self._dl_doc_types.values())
+        self._dl_motions = sum(m for _b, _p, m in self._dl_doc_types.values())
+        self._update_bpm_tooltip()
+
     def _on_case_result_from_ohio(self, result: dict[str, Any]) -> None:
         docket = str(result.get("docket", "") or "").strip()
         county = str(result.get("county", "") or "").strip()
@@ -1405,8 +1571,48 @@ class Oh2ndCollectPanel(QWidget):
         file_date = str(result.get("file_date", "") or "").strip()
         downloaded_docs = list(result.get("downloaded_docs") or [])
         docs_count = str(len(downloaded_docs))
+        status = str(result.get("status", "") or "").strip()
         search_case_no = docket
 
+        # --- Live per-case count updates (download mode only) ---
+        if self._dl_active:
+            docs_n = len(downloaded_docs)
+            self._dl_processed += 1  # every case_result = one case processed
+            if status == "downloaded" and docs_n > 0:
+                self._downloaded_count += docs_n  # total BPM documents across cases
+                # Track the type breakdown per docket — replacing (not adding
+                # to) any previous entry for this docket prevents
+                # double-counting when a case_result is re-emitted.
+                breakdown = {"Briefs": 0, "Pleadings": 0, "Motions": 0}
+                for doc_name in downloaded_docs:
+                    category = self._classify_bpm_doc(str(doc_name))
+                    breakdown[category] = breakdown.get(category, 0) + 1
+                self._dl_doc_types[docket or f"__row{len(self._rows)}"] = (
+                    breakdown["Briefs"],
+                    breakdown["Pleadings"],
+                    breakdown["Motions"],
+                )
+                self._recount_bpm_breakdown()
+            elif status == "failed":
+                self._failed_count += 1
+            else:
+                self._no_match_count += 1
+
+            # Update pills immediately after every case
+            self.pill_downloaded.setText(f"{self._downloaded_count} BPM")
+            self.pill_no_match.setText(f"{self._no_match_count} No Match")
+            self.pill_failed.setText(f"{self._failed_count} Failed")
+
+            # Update meta label with accurate processed/total
+            total_cases = getattr(self, "_dl_total", 0)
+            label = getattr(self, "_active_county_label", "") or self.county.currentText().strip() or "Ohio"
+            self.progress_meta_label.setText(
+                f"{label} • {self._dl_processed}/{total_cases} cases"
+                if total_cases
+                else f"{label} • {self._dl_processed} cases"
+            )
+
+        # --- Matched-table row update (existing logic) ---
         row_dict = {
             "county": county,
             "case_no": docket,
