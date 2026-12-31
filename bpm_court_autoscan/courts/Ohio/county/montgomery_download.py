@@ -1400,25 +1400,25 @@ def _strip_target_blank(page: Any) -> None:
 
 
 def _return_to_in_app_search(page: Any, on_log: Callable[[str], None]) -> None:
-    """Leave the case view via the in-app nav (never a new tab).
+    """Leave the case view via the in-app Search tab (skip Results).
 
     Verified live DOM (recon 2026-12-29): the top nav has
-    ``<a href="#Results">`` (Results) and ``<a href="#Home">`` (Search)
-    bootstrap tabs — clicking either switches the SPA view in the same tab.
-    Best effort: the next case re-navigates with ``page.goto`` anyway.
+    ``<a href="#Results>`` (Results) and ``<a href="#Home>`` (Search)
+    bootstrap tabs. This helper clicks ``#Home`` directly so the next case's
+    ``_search_case`` starts from the Search pane immediately — no Results
+    tab stop needed.
     """
     _strip_target_blank(page)
     _wait_loading_gone(page, None, 8000)
-    for sel in ("a[href='#Results']", "a[href='#Home']"):
-        try:
-            el = page.locator(sel).first
-            if el.count() > 0 and el.is_visible():
-                el.click()
-                page.wait_for_timeout(800)
-                return
-        except Exception:  # noqa: BLE001
-            continue
-    on_log("In-app Search/Results tab not matched — next case re-navigates "
+    try:
+        el = page.locator("a[href='#Home']").first
+        if el.count() > 0 and el.is_visible():
+            el.click()
+            page.wait_for_timeout(800)
+            return
+    except Exception:  # noqa: BLE001 - overlay can reappear; JS fallback
+        pass
+    on_log("In-app Search tab not matched — next case re-navigates "
            "in the same tab")
 
 

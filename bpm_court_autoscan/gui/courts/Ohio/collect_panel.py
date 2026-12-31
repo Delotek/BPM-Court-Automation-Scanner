@@ -8,7 +8,7 @@ from typing import Any
 from bpm_court_autoscan import manual_collect_dir, ohio_dir
 
 from PySide6.QtCore import Qt, QUrl, QTimer
-from PySide6.QtGui import QDesktopServices
+from PySide6.QtGui import QColor, QDesktopServices
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -70,7 +70,7 @@ QComboBox, QLineEdit {
     color: #f1f5f9;
     border: 1px solid #334155;
     border-radius: 6px;
-    padding: 4px 10px;
+    padding: 4px 6px 4px 8px;
     min-height: 26px;
     selection-background-color: #059669;
 }
@@ -86,7 +86,7 @@ QComboBox:focus, QLineEdit:focus {
 
 QComboBox::drop-down {
     border: none;
-    width: 24px;
+    width: 16px;
 }
 
 QComboBox QAbstractItemView {
@@ -222,14 +222,14 @@ QHeaderView::section {
 
 QScrollBar:vertical, QScrollBar:horizontal {
     background: #0b1220;
-    width: 10px;
-    height: 10px;
+    width: 6px;
+    height: 6px;
     margin: 0;
 }
 
 QScrollBar::handle:vertical, QScrollBar::handle:horizontal {
     background: #334155;
-    border-radius: 5px;
+    border-radius: 3px;
     min-height: 24px;
     min-width: 24px;
 }
@@ -395,22 +395,24 @@ class Oh2ndCollectPanel(QWidget):
         self.source.setPlaceholderText("Select Source")
         self.source.setMaxVisibleItems(15)
         self.source.setMinimumHeight(34)
+        self.source.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
+        self.source.view().setMinimumWidth(250)
 
         self.year = QComboBox()
         self.year.setPlaceholderText("Year")
         self.year.setMaxVisibleItems(15)
         self.year.setMinimumHeight(34)
         self.year.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self.year.setMinimumWidth(72)
-        self.year.setMaximumWidth(76)
+        self.year.setMinimumWidth(62)
+        self.year.setMaximumWidth(66)
 
         self.county = QComboBox()
         self.county.setPlaceholderText("County")
         self.county.setMaxVisibleItems(15)
         self.county.setMinimumHeight(34)
         self.county.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToContents)
-        self.county.setMinimumWidth(108)
-        self.county.setMaximumWidth(122)
+        self.county.setMinimumWidth(98)
+        self.county.setMaximumWidth(112)
 
         # No currentIndexChanged connections for source/year/county — fetch only on Load button click.
 
@@ -419,7 +421,8 @@ class Oh2ndCollectPanel(QWidget):
         self.load_btn = QPushButton("Load")
         self.load_btn.setObjectName("PrimaryButton")
         self.load_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.load_btn.setFixedSize(72, 34)  # Strict fixed size — never jumps or resizes
+        self.load_btn.setFixedSize(56, 34)
+        self.load_btn.setStyleSheet("padding: 0px;")
         self.load_btn.setToolTip("Load cases for selected Source, Year, and County")
         self.load_btn.clicked.connect(self._scan)
 
@@ -616,6 +619,22 @@ class Oh2ndCollectPanel(QWidget):
         source_options = res.get("source", [])
         for o in source_options:
             self.source.addItem(o["label"], o["value"])
+
+        # Ensure popup list never clips long court names like "Eleventh District Court of Appeals"
+        fm = self.source.fontMetrics()
+        max_w = max(
+            (fm.horizontalAdvance(self.source.itemText(i)) for i in range(self.source.count())),
+            default=180,
+        )
+        self.source.view().setMinimumWidth(max_w + 48)
+
+        # Ensure popup list never clips long county names like "Montgomery"
+        cfm = self.county.fontMetrics()
+        c_max_w = max(
+            (cfm.horizontalAdvance(self.county.itemText(i)) for i in range(self.county.count())),
+            default=120,
+        )
+        self.county.view().setMinimumWidth(c_max_w + 48)
 
         # Keep connection state updated so top button flips from "Connecting..." to "Connected"
         self._connect_state = "connected"
@@ -919,7 +938,7 @@ class Oh2ndCollectPanel(QWidget):
         self._load_remaining_rows = None
         self._load_retrieved_rows = 0
         self._load_total_rows = None
-        self.load_btn.setFixedSize(72, 34)
+        self.load_btn.setFixedSize(56, 34)
         self.load_btn.setEnabled(False)  # Prevent double-clicks while fetching
         self._update_load_spinner()
         self._load_spinner_timer.start(100)
@@ -942,59 +961,29 @@ class Oh2ndCollectPanel(QWidget):
     def _reset_load_button(self) -> None:
         self.load_btn.setEnabled(True)
         self.load_btn.setText("Load")
-        self.load_btn.setStyleSheet("")
+        self.load_btn.setStyleSheet("padding: 0px;")
         self.load_btn.setToolTip("Load cases for selected Source, Year, and County")
 
     def _update_load_spinner(self) -> None:
-        """Animate spinner, in-button progress bar fill, and live counts inside 72x34."""
+        """Animate spinner and pulsing glow inside the fixed 72x34 Load button."""
         if self._load_spinner_start_time is None:
             return
         elapsed = time.monotonic() - self._load_spinner_start_time
         char = self._load_spinner_chars[self._load_spinner_idx]
         self._load_spinner_idx = (self._load_spinner_idx + 1) % len(self._load_spinner_chars)
 
-        if self._load_total_rows and self._load_total_rows > 0:
-            ratio = min(1.0, max(0.0, self._load_retrieved_rows / self._load_total_rows))
-            stop = min(0.99, max(0.01, ratio))
-            self.load_btn.setText(f"{char} {self._load_remaining_rows}")
-            self.load_btn.setToolTip(
-                f"{self._load_retrieved_rows}/{self._load_total_rows} retrieved · "
-                f"{self._load_remaining_rows} left · {elapsed:.1f}s elapsed"
-            )
-            # In-button left-to-right progress fill
-            self.load_btn.setStyleSheet(
-                f"QPushButton {{ "
-                f"background: qlineargradient(x1:0, y1:0, x2:1, y2:0, "
-                f"stop:0 #10b981, stop:{stop:.2f} #10b981, "
-                f"stop:{min(1.0, stop + 0.01):.2f} #0f172a, stop:1 #0f172a); "
-                f"color: #f8fafc; border: 1px solid #34d399; border-radius: 6px; "
-                f"padding: 0px; font-weight: 600; font-size: 12px; }}"
-            )
-        elif self._load_retrieved_rows > 0:
-            self.load_btn.setText(f"{char} {self._load_retrieved_rows}")
-            self.load_btn.setToolTip(
-                f"{self._load_retrieved_rows} rows retrieved · {elapsed:.1f}s elapsed"
-            )
-            pulse_on = (self._load_spinner_idx // 4) % 2 == 0
-            border = "#6ee7b7" if pulse_on else "#34d399"
-            bg = "#047857" if pulse_on else "#065f46"
-            self.load_btn.setStyleSheet(
-                f"QPushButton {{ background-color: {bg}; color: #ecfdf5; "
-                f"border: 1px solid {border}; border-radius: 6px; "
-                f"padding: 0px; font-weight: 600; font-size: 12px; }}"
-            )
-        else:
-            # Connecting / waiting for first page — clean spinner + pulsing glow
-            self.load_btn.setText(f"{char}")
-            self.load_btn.setToolTip(f"Fetching from supremecourt.ohio.gov... · {elapsed:.1f}s elapsed")
-            pulse_on = (self._load_spinner_idx // 5) % 2 == 0
-            border = "#6ee7b7" if pulse_on else "#10b981"
-            bg = "#065f46" if pulse_on else "#0f2e24"
-            self.load_btn.setStyleSheet(
-                f"QPushButton {{ background-color: {bg}; color: #d1fae5; "
-                f"border: 1px solid {border}; border-radius: 6px; "
-                f"padding: 0px; font-weight: 600; font-size: 13px; }}"
-            )
+        self.load_btn.setText(char)
+        self.load_btn.setToolTip(
+            f"Fetching from supremecourt.ohio.gov... · {elapsed:.1f}s elapsed"
+        )
+        pulse_on = (self._load_spinner_idx // 5) % 2 == 0
+        border = "#6ee7b7" if pulse_on else "#10b981"
+        bg = "#065f46" if pulse_on else "#0f2e24"
+        self.load_btn.setStyleSheet(
+            f"QPushButton {{ background-color: {bg}; color: #d1fae5; "
+            f"border: 1px solid {border}; border-radius: 6px; "
+            f"padding: 0px; font-weight: 600; font-size: 13px; }}"
+        )
 
     def _on_failed(self, msg: str) -> None:
         self._busy = False
@@ -1054,10 +1043,14 @@ class Oh2ndCollectPanel(QWidget):
             QMessageBox.information(self, "No Cases", "There are no scanned cases to export yet.")
             return
 
-        # Default save path: OHCOA_Montgomery_Collected_YYYYMMDD.xlsx in Manual Collect Download
+        # Default save path: OHCOA_{COUNTY}_{YEAR}_{DATE_CREATED}.xlsx in Manual Collect Download
         out_dir = manual_collect_dir()
-        today_str = datetime.now().strftime("%Y%m%d")
-        default_name = f"OHCOA_Montgomery_Collected_{today_str}.xlsx"
+        today_str = datetime.now().strftime("%m-%d-%Y")
+        # Use the first row's county, cleaned up (spaces → underscores, trimmed)
+        county = (self._rows[0].get("county") or "").strip()
+        county = county.replace(" ", "_") if county else "Unknown"
+        year = self._selected_year or "Unknown"
+        default_name = f"OHCOA_{county}_{year}_{today_str}.xlsx"
         file_path, _ = QFileDialog.getSaveFileName(
             self,
             "Export to Excel",
@@ -1071,9 +1064,10 @@ class Oh2ndCollectPanel(QWidget):
         ws = wb.active
         ws.title = "Collected Cases"
 
-        # Columns in exact order: County, Docket, Date Filed, Case Name,
+        # Columns in exact order: County, Docket, Case Search, Date Filed, Case Name,
         # No. of Docs Collected, Date Collected
-        headers = ["County", "Docket", "Date Filed", "Case Name", "No. of Docs Collected", "Date Collected"]
+        headers = ["County", "Docket", "Case Search", "Date Filed", "Case Name",
+                   "No. of Docs Collected", "Date Collected"]
         header_fill = openpyxl.styles.PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
         header_font = openpyxl.styles.Font(color="FFFFFF", bold=True, name="Segoe UI")
         alt_fill = openpyxl.styles.PatternFill(start_color="F8FAFC", end_color="F8FAFC", fill_type="solid")
@@ -1086,6 +1080,7 @@ class Oh2ndCollectPanel(QWidget):
         center_align = openpyxl.styles.Alignment(horizontal="center", vertical="center", wrap_text=False)
         left_align = openpyxl.styles.Alignment(horizontal="left", vertical="center", wrap_text=True)
         int_align = openpyxl.styles.Alignment(horizontal="center", vertical="center")
+        date_align = openpyxl.styles.Alignment(horizontal="center", vertical="center")
 
         # Write header row (row 1) with frozen pane starting at row 2
         for col_idx, header in enumerate(headers, start=1):
@@ -1107,21 +1102,27 @@ class Oh2ndCollectPanel(QWidget):
             county_cell.alignment = left_align
             county_cell.border = border
 
-            # Docket (from row_dict["case_no"])
+            # Docket (from row_dict["case_no"]) — original case number
             docket = row_dict.get("case_no", "")
             docket_cell = ws.cell(row=row_idx, column=2, value=docket)
             docket_cell.alignment = center_align
             docket_cell.border = border
 
+            # Case Search (formatted county portal search number, e.g. CA19251)
+            search_case_no = row_dict.get("search_case_no", "")
+            search_cell = ws.cell(row=row_idx, column=3, value=search_case_no)
+            search_cell.alignment = center_align
+            search_cell.border = border
+
             # Date Filed (from row_dict["posted_date"])
             date_filed = row_dict.get("posted_date", "")
-            date_filed_cell = ws.cell(row=row_idx, column=3, value=date_filed)
+            date_filed_cell = ws.cell(row=row_idx, column=4, value=date_filed)
             date_filed_cell.alignment = center_align
             date_filed_cell.border = border
 
             # Case Name (from row_dict["case_caption"])
             case_name = row_dict.get("case_caption", "")
-            case_name_cell = ws.cell(row=row_idx, column=4, value=case_name)
+            case_name_cell = ws.cell(row=row_idx, column=5, value=case_name)
             case_name_cell.alignment = left_align
             case_name_cell.border = border
             case_name_cell.fill = openpyxl.styles.PatternFill(
@@ -1136,14 +1137,23 @@ class Oh2ndCollectPanel(QWidget):
             # No. of Docs Collected (len of downloaded_docs)
             downloaded_docs = row_dict.get("downloaded_docs", [])
             no_docs = len(downloaded_docs) if downloaded_docs else 0
-            no_docs_cell = ws.cell(row=row_idx, column=5, value=no_docs)
+            no_docs_cell = ws.cell(row=row_idx, column=6, value=no_docs)
             no_docs_cell.alignment = int_align
             no_docs_cell.border = border
 
-            # Date Collected (from row_dict["date_collected"])
+            # Date Collected (from row_dict["date_collected"]) — format MM/DD/YYYY
             date_collected = row_dict.get("date_collected", "")
-            date_collected_cell = ws.cell(row=row_idx, column=6, value=date_collected)
-            date_collected_cell.alignment = center_align
+            if date_collected:
+                try:
+                    parsed = datetime.strptime(str(date_collected), "%Y-%m-%d")
+                    date_collected_str = parsed.strftime("%m/%d/%Y")
+                except Exception:
+                    date_collected_str = str(date_collected)
+            else:
+                date_collected_str = ""
+            date_collected_cell = ws.cell(row=row_idx, column=7, value=date_collected_str)
+            date_collected_cell.alignment = date_align
+            date_collected_cell.number_format = "mm/dd/yyyy"
             date_collected_cell.border = border
 
         # Zebra striping: apply alternating fills to data rows
@@ -1156,7 +1166,8 @@ class Oh2ndCollectPanel(QWidget):
         ws.row_dimensions[1].height = 26
 
         # Set column widths with sensible padding and max caps
-        col_widths = [16, 14, 14, 38, 22, 16]  # County, Docket, Date Filed, Case Name, No. of Docs Collected, Date Collected
+        # County, Docket, Case Search, Date Filed, Case Name, No. of Docs Collected, Date Collected
+        col_widths = [16, 14, 14, 38, 38, 16, 16]
         for col_idx, width in enumerate(col_widths, start=1):
             ws.column_dimensions[openpyxl.utils.get_column_letter(col_idx)].width = width
 
@@ -1164,8 +1175,8 @@ class Oh2ndCollectPanel(QWidget):
         last_data_row = ws.max_row
         total_row = last_data_row + 1
         ws.cell(row=total_row, column=1, value="TOTAL")
-        total_cell = ws.cell(row=total_row, column=5)
-        total_cell.value = f"=SUM(E2:E{last_data_row})"
+        total_cell = ws.cell(row=total_row, column=6)
+        total_cell.value = f"=SUM(F2:F{last_data_row})"
         total_cell.font = openpyxl.styles.Font(bold=True)
         total_cell.alignment = int_align
 
@@ -1181,6 +1192,42 @@ class Oh2ndCollectPanel(QWidget):
                 self.on_status(text)
             except Exception:
                 pass
+
+    def _mark_docket_row_done(self, docket: str, docs_count: int) -> None:
+        """Visually mark a row in the left docket table once it finishes searching."""
+        if not docket:
+            return
+        docket_norm = docket.strip().upper()
+        for r in range(self.docket_table.rowCount()):
+            case_item = self.docket_table.item(r, 2)  # Col 2 = Case No.
+            county_item = self.docket_table.item(r, 1)  # Col 1 = County
+            if not case_item:
+                continue
+
+            raw_case = case_item.text().strip()
+            county = county_item.text().strip() if county_item else ""
+            formatted_case = _format_case_number(raw_case, county)
+
+            # Match either the raw ROD case number (19251) or formatted (CA19251)
+            if docket_norm not in (raw_case.upper(), formatted_case.upper()):
+                continue
+
+            if docs_count > 0:
+                bg = QColor(16, 185, 129, 38)   # soft emerald highlight
+                fg = QColor("#6ee7b7")          # light emerald text
+            else:
+                bg = QColor(51, 65, 85, 70)     # muted slate highlight (searched, 0 docs)
+                fg = QColor("#94a3b8")          # dimmed text
+
+            for c in range(self.docket_table.columnCount()):
+                item = self.docket_table.item(r, c)
+                if item:
+                    item.setBackground(bg)
+                    item.setForeground(fg)
+
+            # Keep the latest processed row visible
+            self.docket_table.scrollToItem(case_item)
+            break
 
     def _on_case_result_from_ohio(self, result: dict[str, Any]) -> None:
         """Slot connected to Oh2ndWorker.case_result.
@@ -1203,6 +1250,10 @@ class Oh2ndCollectPanel(QWidget):
 
         # Keep self._rows and self._filtered_rows in sync for Search,
         # Export to Excel, Copy Case #, and bottom selection hint.
+        # Search case number — use the docket value directly (already in format
+        # such as CA30766 for Montgomery County).
+        search_case_no = docket
+
         row_dict = {
             "county": county,
             "case_no": docket,
@@ -1210,6 +1261,7 @@ class Oh2ndCollectPanel(QWidget):
             "posted_date": file_date,
             "downloaded_docs": downloaded_docs,
             "date_collected": datetime.now().strftime("%Y-%m-%d"),
+            "search_case_no": search_case_no,
         }
         updated_existing = False
         for i, existing in enumerate(self._rows):
@@ -1246,6 +1298,9 @@ class Oh2ndCollectPanel(QWidget):
         self.matched_table.setItem(row, 3, QTableWidgetItem(case_name))
         self.matched_table.setItem(row, 4, QTableWidgetItem(file_date))
         self.matched_table.setItem(row, 5, docs_item)
+
+        # Mark the matching row as completed in the left table
+        self._mark_docket_row_done(docket, len(downloaded_docs))
 
         self._filtered_rows = list(self._rows)
         self.matched_table.viewport().update()
