@@ -161,30 +161,31 @@ QFrame#LogCard {
     border-radius: 8px;
 }
 
-QLabel#SummaryStrip {
-    color: #cbd5e1;
-    font-weight: 600;
-    font-size: 12px;
+QFrame#CurrentActivityCard {
+    background-color: #141a23;
+    border: 1px solid #263040;
+    border-radius: 5px;
 }
 
 QLabel#ProgressMeta {
     color: #94a3b8;
-    font-size: 11px;
+    font-size: 10px;
+    background: transparent;
 }
 
 QProgressBar {
     background-color: #1e293b;
     border: none;
-    border-radius: 6px;
+    border-radius: 4px;
     text-align: center;
     color: #f8fafc;
-    font-size: 10px;
+    font-size: 9px;
     font-weight: 600;
 }
 
 QProgressBar::chunk {
     background-color: #10b981;
-    border-radius: 6px;
+    border-radius: 4px;
 }
 
 QTableWidget {
@@ -259,6 +260,15 @@ QSplitter::handle {
 """
 
 
+def _format_duration(seconds: float) -> str:
+    total = max(0, int(round(seconds)))
+    mins, secs = divmod(total, 60)
+    hours, mins = divmod(mins, 60)
+    if hours > 0:
+        return f"{hours}h {mins}m {secs}s"
+    return f"{mins}m {secs}s"
+
+
 def _normalize_options(raw_options: list[dict[str, Any]]) -> list[dict[str, str]]:
     """Expand any newline-concatenated option labels into clean single items."""
     cleaned: list[dict[str, str]] = []
@@ -283,30 +293,25 @@ def _format_case_number(raw_case_no: str, county: str) -> str:
     if not raw:
         return ""
 
-    # Take the first case number if multiple are listed (e.g., "01CA31; 01CA32" or "02CA6 & 02CA7")
     first = re.split(r"[;&,]", raw)[0].strip()
     c = (county or "").strip().lower()
 
-    # Montgomery County: only prefix bare numbers (e.g., "30710" -> "CA30710").
-    # Leave already-formatted values (e.g., "2002-CA-11", "2000-CV-1598") as-is.
     if "montgomery" in c:
         if first.isdigit():
             return f"CA{int(first)}"
         return raw
 
-    # Match optional year (2 or 4 digits) + optional separator + CA + optional separator + number
     m = re.match(
         r"^(?:(\d{2,4})\s*[-\s]?)?(?:CA|C\.A\.)\s*[-\s]?(\d+)$",
         first,
         re.IGNORECASE,
     )
     if not m:
-        return raw  # Leave untouched if it doesn't match a standard CA pattern
+        return raw
 
     raw_year, raw_num = m.group(1), m.group(2)
     num_int = int(raw_num)
 
-    # Normalize year to 2-digit and 4-digit forms
     yy = ""
     yyyy = ""
     if raw_year:
@@ -351,9 +356,18 @@ class Oh2ndCollectPanel(QWidget):
         self._selected_year: str = ""
         self._rows: list[dict[str, str]] = []
         self._filtered_rows: list[dict[str, str]] = []
-        # Connection state reported to the main window via on_state_changed().
         self._connect_state = "idle"  # idle | connecting | connected | failed
-        # Load button spinner & exact remaining-rows countdown state
+
+        # Progress dashboard tracking
+        self._run_started_at: float | None = None
+        self._last_elapsed_seconds: float = 0.0
+        self._active_county_label: str = ""
+        self._dl_total: int = 0
+        self._elapsed_timer = QTimer(self)
+        self._elapsed_timer.setInterval(1000)
+        self._elapsed_timer.timeout.connect(self._tick_elapsed)
+
+        # Load button spinner & countdown state
         self._load_spinner_timer = QTimer()
         self._load_spinner_timer.timeout.connect(self._update_load_spinner)
         self._load_spinner_start_time = None
@@ -414,10 +428,6 @@ class Oh2ndCollectPanel(QWidget):
         self.county.setMinimumWidth(98)
         self.county.setMaximumWidth(112)
 
-        # No currentIndexChanged connections for source/year/county — fetch only on Load button click.
-
-        # Small Load button to the right of County: fetches cases for the
-        # currently selected Sources/Year/County.
         self.load_btn = QPushButton("Load")
         self.load_btn.setObjectName("PrimaryButton")
         self.load_btn.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -436,10 +446,10 @@ class Oh2ndCollectPanel(QWidget):
         filter_grid.addWidget(self.county, 1, 2)
         filter_grid.addWidget(self.load_btn, 1, 3)
 
-        filter_grid.setColumnStretch(0, 1)  # Sources
-        filter_grid.setColumnStretch(1, 0)  # Year stays snug
-        filter_grid.setColumnStretch(2, 0)  # County stays snug
-        filter_grid.setColumnStretch(3, 0)  # Load button stays snug
+        filter_grid.setColumnStretch(0, 1)
+        filter_grid.setColumnStretch(1, 0)
+        filter_grid.setColumnStretch(2, 0)
+        filter_grid.setColumnStretch(3, 0)
         left_layout.addLayout(filter_grid)
 
         btn_row = QHBoxLayout()
@@ -448,7 +458,7 @@ class Oh2ndCollectPanel(QWidget):
         self.scan_btn.setObjectName("PrimaryButton")
         self.scan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.scan_btn.setToolTip(
-            "Download Montgomery County briefs via Google Chrome "
+            "Download BPM (Briefs, Pleadings, Motions) via Google Chrome "
             "(solve any CAPTCHA in the browser window)"
         )
         self.scan_btn.clicked.connect(self._scan_and_download)
@@ -467,26 +477,104 @@ class Oh2ndCollectPanel(QWidget):
             btn_row.addWidget(b)
         left_layout.addLayout(btn_row)
 
+        # ── Compact Ohio Scan & Download Progress Card ─────────────────
         progress_card = QFrame()
         progress_card.setObjectName("LogCard")
         progress_layout = QVBoxLayout(progress_card)
-        progress_layout.setContentsMargins(12, 10, 12, 10)
-        progress_layout.setSpacing(6)
+        progress_layout.setContentsMargins(10, 7, 10, 7)
+        progress_layout.setSpacing(4)
 
-        self.summary_strip = QLabel("Connect to load filters")
-        self.summary_strip.setObjectName("SummaryStrip")
-        progress_layout.addWidget(self.summary_strip)
+        # 1. Header: Scan & Download • dot • status --- county • x/y cases
+        hdr_row = QHBoxLayout()
+        hdr_row.setContentsMargins(0, 0, 0, 0)
+        hdr_row.setSpacing(5)
 
+        title_lbl = QLabel("Scan & Download")
+        title_lbl.setStyleSheet(
+            "color: #f1f5f9; font-weight: 700; font-size: 11px; background: transparent;"
+        )
+        hdr_row.addWidget(title_lbl)
+
+        self.scan_status_dot = QFrame()
+        self.scan_status_dot.setFixedSize(6, 6)
+        self.scan_status_dot.setStyleSheet(
+            "background-color: #64748b; border-radius: 3px; border: none;"
+        )
+        hdr_row.addWidget(self.scan_status_dot, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.scan_status_label = QLabel("Ready")
+        self.scan_status_label.setStyleSheet(
+            "color: #94a3b8; font-weight: 600; font-size: 10px; background: transparent;"
+        )
+        hdr_row.addWidget(self.scan_status_label)
+
+        hdr_row.addStretch(1)
+
+        self.progress_meta_label = QLabel("0/0 cases")
+        self.progress_meta_label.setObjectName("ProgressMeta")
+        hdr_row.addWidget(self.progress_meta_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        progress_layout.addLayout(hdr_row)
+
+        # 2. Download progress bar
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setTextVisible(True)
-        self.progress_bar.setFixedHeight(18)
+        self.progress_bar.setFixedHeight(11)
         progress_layout.addWidget(self.progress_bar)
 
-        self.progress_label = QLabel("Scan Progress: idle")
-        self.progress_label.setObjectName("ProgressMeta")
-        progress_layout.addWidget(self.progress_label)
+        # 3. Current download activity (compact)
+        activity_card = QFrame()
+        activity_card.setObjectName("CurrentActivityCard")
+        activity_layout = QHBoxLayout(activity_card)
+        activity_layout.setContentsMargins(7, 3, 7, 3)
+        activity_layout.setSpacing(0)
+
+        self.progress_label = QLabel(
+            "<span style='color:#e2e8f0; font-weight:600;'>Activity:</span> "
+            "<span style='color:#94a3b8;'>Load cases for your selected county, then click Scan &amp; Download.</span>"
+        )
+        self.progress_label.setTextFormat(Qt.TextFormat.RichText)
+        self.progress_label.setWordWrap(True)
+        self.progress_label.setStyleSheet(
+            "font-size: 10px; background: transparent; border: none;"
+        )
+        activity_layout.addWidget(self.progress_label)
+        progress_layout.addWidget(activity_card)
+
+        # 4. Ohio download counters (compact)
+        pills_row = QHBoxLayout()
+        pills_row.setContentsMargins(0, 0, 0, 0)
+        pills_row.setSpacing(5)
+
+        pill_specs = (
+            ("pill_downloaded", "0 BPM",
+             "BPM documents (Briefs, Pleadings, Motions) downloaded",
+             "#112b26", "#1d4d42", "#34d399", "600"),
+            ("pill_no_match", "0 No Match",
+             "Cases with no target documents found",
+             "#1c2432", "#2b3648", "#cbd5e1", "500"),
+            ("pill_failed", "0 Failed",
+             "Cases that failed to download",
+             "#2a1a1d", "#5c262d", "#fca5a5", "600"),
+            ("pill_elapsed", "0m 0s",
+             "Download elapsed time",
+             "#1a212e", "#2a3444", "#94a3b8", "500"),
+        )
+        for attr, text, tip, bg, border, fg, weight in pill_specs:
+            pill_lbl = QLabel(text)
+            pill_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            pill_lbl.setFixedHeight(21)
+            pill_lbl.setToolTip(tip)
+            pill_lbl.setStyleSheet(
+                f"background-color: {bg}; border: 1px solid {border}; "
+                f"border-radius: 4px; color: {fg}; font-weight: {weight}; "
+                "font-size: 10px; padding: 0px 4px;"
+            )
+            setattr(self, attr, pill_lbl)
+            pills_row.addWidget(pill_lbl, 1)
+
+        progress_layout.addLayout(pills_row)
         left_layout.addWidget(progress_card)
 
         self.docket_table = self._build_table(
@@ -549,10 +637,52 @@ class Oh2ndCollectPanel(QWidget):
         self.splitter.setSizes([430, 670])
         root.addWidget(self.splitter)
 
+    def _set_progress_state(
+        self,
+        status: str,
+        activity: str,
+        *,
+        dot_color: str = "#64748b",
+        text_color: str = "#94a3b8",
+        meta: str | None = None,
+    ) -> None:
+        self.scan_status_dot.setStyleSheet(
+            f"background-color: {dot_color}; border-radius: 3px; border: none;"
+        )
+        self.scan_status_label.setText(status)
+        self.scan_status_label.setStyleSheet(
+            f"color: {text_color}; font-weight: 600; font-size: 10px; background: transparent;"
+        )
+        self.progress_label.setText(
+            "<span style='color:#e2e8f0; font-weight:600;'>Activity:</span> "
+            f"<span style='color:{text_color};'>{activity}</span>"
+        )
+        if meta is not None:
+            self.progress_meta_label.setText(meta)
+
+    def _start_elapsed(self) -> None:
+        self._run_started_at = time.monotonic()
+        self._last_elapsed_seconds = 0.0
+        self.pill_elapsed.setText("0m 0s")
+        if not self._elapsed_timer.isActive():
+            self._elapsed_timer.start()
+
+    def _stop_elapsed(self) -> None:
+        if self._run_started_at is not None:
+            self._last_elapsed_seconds = max(0.0, time.monotonic() - self._run_started_at)
+            self._run_started_at = None
+        if self._elapsed_timer.isActive():
+            self._elapsed_timer.stop()
+        self.pill_elapsed.setText(_format_duration(self._last_elapsed_seconds))
+
+    def _tick_elapsed(self) -> None:
+        if self._run_started_at is not None:
+            self.pill_elapsed.setText(_format_duration(time.monotonic() - self._run_started_at))
+
     def _build_table(self, headers: list[str]) -> QTableWidget:
         table = QTableWidget(0, len(headers))
         table.setHorizontalHeaderLabels(headers)
-        table.setSortingEnabled(False)  # Keep exact source order from supremecourt.ohio.gov
+        table.setSortingEnabled(False)
         table.setAlternatingRowColors(True)
         table.setShowGrid(False)
         table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
@@ -582,10 +712,16 @@ class Oh2ndCollectPanel(QWidget):
         self._busy = True
         self._connect_state = "connecting"
         self._set_busy(True)
-        self.summary_strip.setText("Loading filters from supremecourt.ohio.gov...")
-        self.progress_label.setText("Scan Progress: connecting (headless Chrome)...")
+        self._start_elapsed()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
+        self._set_progress_state(
+            "Connecting…",
+            "Loading Source, Year, and County filters from supremecourt.ohio.gov…",
+            dot_color="#f59e0b",
+            text_color="#fbbf24",
+            meta="supremecourt.ohio.gov",
+        )
         self._worker = Oh2ndWorker(mode="filters", headless=True)
         self._worker.finished_result.connect(self._on_filters)
         self._worker.failed.connect(self._on_failed)
@@ -594,6 +730,7 @@ class Oh2ndCollectPanel(QWidget):
     def _on_filters(self, res: Any) -> None:
         self._busy = False
         self._set_busy(False)
+        self._stop_elapsed()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
 
@@ -615,12 +752,10 @@ class Oh2ndCollectPanel(QWidget):
         for o in counties:
             self.county.addItem(o["label"], o["value"])
 
-        # Populate source combo
         source_options = res.get("source", [])
         for o in source_options:
             self.source.addItem(o["label"], o["value"])
 
-        # Ensure popup list never clips long court names like "Eleventh District Court of Appeals"
         fm = self.source.fontMetrics()
         max_w = max(
             (fm.horizontalAdvance(self.source.itemText(i)) for i in range(self.source.count())),
@@ -628,7 +763,6 @@ class Oh2ndCollectPanel(QWidget):
         )
         self.source.view().setMinimumWidth(max_w + 48)
 
-        # Ensure popup list never clips long county names like "Montgomery"
         cfm = self.county.fontMetrics()
         c_max_w = max(
             (cfm.horizontalAdvance(self.county.itemText(i)) for i in range(self.county.count())),
@@ -636,10 +770,8 @@ class Oh2ndCollectPanel(QWidget):
         )
         self.county.view().setMinimumWidth(c_max_w + 48)
 
-        # Keep connection state updated so top button flips from "Connecting..." to "Connected"
         self._connect_state = "connected"
 
-        # Reset dropdown indices to placeholders after filters load
         self.source.setCurrentIndex(-1)
         self.year.setCurrentIndex(-1)
         self.county.setCurrentIndex(-1)
@@ -648,35 +780,49 @@ class Oh2ndCollectPanel(QWidget):
         self.year.blockSignals(False)
         self.county.blockSignals(False)
 
-        # Notify main window to update connect button state
         if self.on_state_changed:
             self.on_state_changed()
 
-        # Connect only loads the dropdowns — rows load when the user clicks Load.
-        self.summary_strip.setText(
-            "Connected — select Sources, Year, and County, then click Load"
+        self._set_progress_state(
+            "Ready",
+            "Filters loaded — select Sources, Year, and County, then click Load.",
+            dot_color="#10b981",
+            text_color="#34d399",
+            meta=f"{self.county.count()} counties • {self.year.count()} years",
         )
-        self.progress_label.setText("Scan Progress: ready")
 
     def _scan(self) -> None:
         if self._busy:
             return
-        # Nothing to fetch until filters are loaded.
         if self._connect_state != "connected" or not self.year.count():
             return
         if self.source.currentIndex() < 0 or self.year.currentIndex() < 0 or self.county.currentIndex() < 0:
-            self.progress_label.setText("Scan Progress: select Source, Year, and County, then click Load")
+            self._set_progress_state(
+                "Missing Filters",
+                "Please select Source, Year, and County before clicking Load.",
+                dot_color="#f59e0b",
+                text_color="#fbbf24",
+                meta="Filters incomplete",
+            )
             return
         self._busy = True
         self._set_busy(True)
+        self._start_elapsed()
         self._start_load_spinner()
-        self.summary_strip.setText("Scanning opinions...")
-        self.progress_label.setText("Scan Progress: fetching cases...")
 
         selected_year = self.year.currentData() or self.year.currentText()
+        selected_county = self.county.currentText().strip()
         self._selected_year = str(selected_year or "").strip()
         cv = self.county.currentData()
         source = self.source.currentData() or "2"
+
+        self._set_progress_state(
+            "Loading Cases…",
+            f"Querying Supreme Court of Ohio for {selected_county} ({self._selected_year})…",
+            dot_color="#10b981",
+            text_color="#34d399",
+            meta=f"{selected_county} • {self._selected_year}",
+        )
 
         self._worker = Oh2ndWorker(
             mode="cases",
@@ -694,12 +840,10 @@ class Oh2ndCollectPanel(QWidget):
         self._worker.start()
 
     def _scan_and_download(self) -> None:
-        """Download Montgomery County briefs for rows in the docket table."""
+        """Download BPM (Briefs, Pleadings, Motions) for rows in the docket table."""
         if self._busy:
             return
 
-        # Read rows directly from the docket table:
-        # #=col 0, County=col 1, Case No.=col 2, Case Caption=col 3, Posted=col 4.
         cases: list[dict[str, str]] = []
         for row in range(self.docket_table.rowCount()):
             def _cell(col: int) -> str:
@@ -720,22 +864,44 @@ class Oh2ndCollectPanel(QWidget):
             )
 
         if not cases:
-            self.progress_label.setText(
-                "Scan Progress: no Montgomery County rows in the table — Load cases first"
+            self._set_progress_state(
+                "No Cases Queued",
+                "Load cases for your selected county first, then click Scan & Download.",
+                dot_color="#f59e0b",
+                text_color="#fbbf24",
+                meta="0/0 cases",
             )
             return
 
         self._busy = True
         self._set_busy(True)
+        self._start_elapsed()
+
+        counties = sorted({str(c.get("county") or "").strip() for c in cases if c.get("county")})
+        if len(counties) == 1:
+            self._active_county_label = counties[0]
+        elif len(counties) > 1:
+            self._active_county_label = f"{len(counties)} Counties"
+        else:
+            self._active_county_label = self.county.currentText().strip() or "Ohio"
+
+        self._dl_total = len(cases)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
-        self.summary_strip.setText(f"Downloading {len(cases)} Montgomery brief(s)...")
-        self.progress_label.setText("Scan Progress: downloading (Google Chrome)...")
+        self.pill_downloaded.setText("0 BPM")
+        self.pill_no_match.setText("0 No Match")
+        self.pill_failed.setText("0 Failed")
 
-        # Downloads land in Manual Collect Download/Ohio/{County} {Year}/ —
-        # the folder is created lazily by the download worker, not here.
-        county_name = str(cases[0].get("county") or "Montgomery").strip()
+        county_name = str(cases[0].get("county") or self._active_county_label).strip()
         output_dir = str(ohio_dir())
+
+        self._set_progress_state(
+            "Downloading…",
+            f"Opening Google Chrome for {len(cases)} {self._active_county_label} case(s). Solve any CAPTCHA if prompted.",
+            dot_color="#10b981",
+            text_color="#34d399",
+            meta=f"{self._active_county_label} • 0/{len(cases)} cases",
+        )
 
         self._worker = Oh2ndWorker(
             mode="download",
@@ -744,9 +910,6 @@ class Oh2ndCollectPanel(QWidget):
             county=county_name,
             year=self._selected_year,
             headless=False,
-            # Wire on_case_result through the worker so download_montgomery_briefs
-            # emits via the worker's case_result signal, which is connected to
-            # _on_case_result_from_ohio in the GUI thread.
             on_case_result=lambda result: self._worker.case_result.emit(result),
         )
         self._worker.progress_updated.connect(self._on_download_progress)
@@ -754,58 +917,78 @@ class Oh2ndCollectPanel(QWidget):
         self._worker.finished_result.connect(self._on_download_done)
         self._worker.failed.connect(self._on_failed)
         if self.on_status is not None:
-            # Surface CAPTCHA prompts and per-case download logs to the user.
             self._worker.log_message.connect(
                 lambda msg, _status="INFO": self.on_status(msg)
             )
         self._worker.start()
 
     def _on_download_progress(self, value: int, total: int) -> None:
+        pct = max(0, min(100, int(value)))
         self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(max(0, min(100, int(value))))
+        self.progress_bar.setValue(pct)
+        label = getattr(self, "_active_county_label", "") or self.county.currentText().strip() or "Ohio"
+        done_cases = int(round((pct / 100.0) * total)) if total else 0
+        self.progress_meta_label.setText(
+            f"{label} • {done_cases}/{total} cases" if total else f"{label} • {pct}%"
+        )
 
     def _on_download_done(self, res: Any) -> None:
         self._busy = False
         self._set_busy(False)
+        self._stop_elapsed()
         res = res or {}
         n_dl = len(res.get("downloaded", []))
-        n_sk = len(res.get("skipped", []))
+        n_nm = len(res.get("skipped", []))
         n_fail = len(res.get("failed", []))
+        total = getattr(self, "_dl_total", n_dl + n_nm + n_fail)
+        label = getattr(self, "_active_county_label", "") or self.county.currentText().strip() or "Ohio"
         self.progress_bar.setValue(100)
-        self.summary_strip.setText(
-            f"Montgomery download complete — {n_dl} downloaded, "
-            f"{n_sk} skipped, {n_fail} failed"
-        )
-        self.progress_label.setText(
-            f"Scan Progress: complete ({n_dl} briefs downloaded)"
+        self.pill_downloaded.setText(f"{n_dl} BPM")
+        self.pill_no_match.setText(f"{n_nm} No Match")
+        self.pill_failed.setText(f"{n_fail} Failed")
+        self._set_progress_state(
+            "Complete",
+            f"Finished {label} BPM collection — {n_dl} BPM saved, {n_nm} no match, {n_fail} failed.",
+            dot_color="#10b981",
+            text_color="#34d399",
+            meta=f"{label} • {total}/{total} cases",
         )
 
     def _stop(self) -> None:
         if self._worker is not None and self._worker.isRunning():
             self._worker.requestInterruption()
-            self.progress_label.setText("Scan Progress: stopping...")
+            self._set_progress_state(
+                "Stopping…",
+                "Stopping after the current Ohio case finishes…",
+                dot_color="#f59e0b",
+                text_color="#fbbf24",
+            )
 
     def _on_cases(self, res: Any) -> None:
         self._busy = False
         self._set_busy(False)
+        self._stop_elapsed()
         self._stop_load_spinner()
 
-        # Load populates ONLY the left table (docket_table).
-        # The right table (matched_table) is populated only after scanning/downloading.
         loaded_rows = list(res or [])
         self._populate_docket_preview(loaded_rows)
+        self.progress_bar.setValue(0)
 
-        self.summary_strip.setText(f"Loaded {len(loaded_rows)} cases")
-        self.progress_label.setText(f"Scan Progress: ready ({len(loaded_rows)} rows)")
+        county = self.county.currentText().strip() or "Selected County"
+        self._set_progress_state(
+            "Ready",
+            f"Loaded {len(loaded_rows)} case(s) for {county} ({self._selected_year}). Click Scan & Download to collect BPM.",
+            dot_color="#10b981",
+            text_color="#34d399",
+            meta=f"{county} • 0/{len(loaded_rows)} cases",
+        )
 
     def _append_matched_row(self, row_dict: dict[str, str]) -> None:
-        """Append a row dict, stamping date_collected if not already present."""
         if "date_collected" not in row_dict:
             row_dict["date_collected"] = datetime.now().strftime("%Y-%m-%d")
         self._rows.append(row_dict)
 
     def _append_matched_rows(self, row_dicts: list[dict[str, str]]) -> None:
-        """Append multiple row dicts, stamping date_collected for each."""
         for rd in row_dicts:
             self._append_matched_row(rd)
 
@@ -871,7 +1054,6 @@ class Oh2ndCollectPanel(QWidget):
         docs = r.get("downloaded_docs") or []
 
         if docs:
-            # Resolve relative filenames against Ohio/{County} {Year}/
             county = str(r.get("county", "") or "").strip()
             year = str(self._selected_year or "").strip()
             base_dir = ohio_dir() / f"{county} {year}".strip()
@@ -918,19 +1100,22 @@ class Oh2ndCollectPanel(QWidget):
             QDesktopServices.openUrl(QUrl(url))
 
     def _on_load_progress(self, info: dict[str, Any]) -> None:
-        """Receive live progress updates from Oh2ndWorker."""
         retrieved = int(info.get("retrieved", 0) or 0)
         total = info.get("total")
         self._load_retrieved_rows = retrieved
         if total is not None and int(total) >= retrieved:
             self._load_total_rows = int(total)
             self._load_remaining_rows = int(total) - retrieved
+            pct = int(round((retrieved / max(int(total), 1)) * 100))
+            self.progress_bar.setRange(0, 100)
+            self.progress_bar.setValue(pct)
+            self.progress_meta_label.setText(f"{retrieved} of {total} cases • {pct}%")
         else:
             self._load_total_rows = None
             self._load_remaining_rows = None
+            self.progress_meta_label.setText(f"{retrieved} cases loaded")
 
     def _start_load_spinner(self) -> None:
-        """Start a fixed-size animated spinner + in-button progress fill."""
         if self._load_spinner_timer.isActive():
             return
         self._load_spinner_start_time = time.monotonic()
@@ -939,12 +1124,11 @@ class Oh2ndCollectPanel(QWidget):
         self._load_retrieved_rows = 0
         self._load_total_rows = None
         self.load_btn.setFixedSize(56, 34)
-        self.load_btn.setEnabled(False)  # Prevent double-clicks while fetching
+        self.load_btn.setEnabled(False)
         self._update_load_spinner()
         self._load_spinner_timer.start(100)
 
     def _stop_load_spinner(self) -> None:
-        """Flash a clean completion state inside the button, then restore 'Load'."""
         if self._load_spinner_timer.isActive():
             self._load_spinner_timer.stop()
         self._load_spinner_start_time = None
@@ -965,7 +1149,6 @@ class Oh2ndCollectPanel(QWidget):
         self.load_btn.setToolTip("Load cases for selected Source, Year, and County")
 
     def _update_load_spinner(self) -> None:
-        """Animate spinner and pulsing glow inside the fixed 72x34 Load button."""
         if self._load_spinner_start_time is None:
             return
         elapsed = time.monotonic() - self._load_spinner_start_time
@@ -988,6 +1171,7 @@ class Oh2ndCollectPanel(QWidget):
     def _on_failed(self, msg: str) -> None:
         self._busy = False
         self._set_busy(False)
+        self._stop_elapsed()
         if self._load_spinner_timer.isActive():
             self._load_spinner_timer.stop()
         self._load_spinner_start_time = None
@@ -1001,7 +1185,13 @@ class Oh2ndCollectPanel(QWidget):
         QTimer.singleShot(1200, self._reset_load_button)
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
-        self.progress_label.setText(f"Scan Progress: error — {msg}")
+        self._set_progress_state(
+            "Error",
+            msg,
+            dot_color="#ef4444",
+            text_color="#f87171",
+            meta="Action failed",
+        )
         if self.on_status is not None:
             self.on_status(msg)
         self._connect_state = "failed"
@@ -1017,16 +1207,12 @@ class Oh2ndCollectPanel(QWidget):
         return self._busy
 
     def connection_state(self) -> str:
-        """Current connection state: idle | connecting | connected | failed."""
         return self._connect_state
 
     def is_active_panel(self) -> bool:
-        """Return True if this panel is currently active in the main window."""
-        # This will be set by the main window when switching panels
         return getattr(self, "_is_active", False)
 
     def set_active(self, active: bool) -> None:
-        """Set whether this panel is currently active."""
         self._is_active = active
 
     def update_config(self, new_config: dict[str, Any]) -> None:
@@ -1036,16 +1222,10 @@ class Oh2ndCollectPanel(QWidget):
         pass
 
     def disconnect(self) -> None:
-        """Stop any running worker, close browser, reset state, preserve table data."""
-        # Stop any running worker
         if self._worker is not None and self._worker.isRunning():
             self._worker.requestInterruption()
-            self._worker.wait(2000)  # Brief wait for graceful shutdown
-
-        # Reset connection state to idle
+            self._worker.wait(2000)
         self._connect_state = "idle"
-
-        # Emit state change so main window can update Connect button (only if active)
         if self.is_active_panel() and self.on_state_changed is not None:
             self.on_state_changed()
 
@@ -1053,23 +1233,18 @@ class Oh2ndCollectPanel(QWidget):
         return True
 
     def open_output_folder(self) -> None:
-        # Open Manual Collect Download; never pre-create Ohio/<County> <Year>
-        # folders — those are created lazily on Scan & Download.
         out_dir = manual_collect_dir()
         out_dir.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(out_dir)))
 
     def _export_to_excel(self) -> None:
-        """Export collected cases to a styled .xlsx workbook using openpyxl."""
         if not self._rows:
             self.hint.setText("No scanned cases to export.")
             QMessageBox.information(self, "No Cases", "There are no scanned cases to export yet.")
             return
 
-        # Default save path: OHCOA_{COUNTY}_{YEAR}_{DATE_CREATED}.xlsx in Manual Collect Download
         out_dir = manual_collect_dir()
         today_str = datetime.now().strftime("%m-%d-%Y")
-        # Use the first row's county, cleaned up (spaces → underscores, trimmed)
         county = (self._rows[0].get("county") or "").strip()
         county = county.replace(" ", "_") if county else "Unknown"
         year = self._selected_year or "Unknown"
@@ -1087,8 +1262,6 @@ class Oh2ndCollectPanel(QWidget):
         ws = wb.active
         ws.title = "Collected Cases"
 
-        # Columns in exact order: County, Docket, Case Search, Date Filed, Case Name,
-        # No. of Docs Collected, Date Collected
         headers = ["County", "Docket", "Case Search", "Date Filed", "Case Name",
                    "No. of Docs Collected", "Date Collected"]
         header_fill = openpyxl.styles.PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
@@ -1105,7 +1278,6 @@ class Oh2ndCollectPanel(QWidget):
         int_align = openpyxl.styles.Alignment(horizontal="center", vertical="center")
         date_align = openpyxl.styles.Alignment(horizontal="center", vertical="center")
 
-        # Write header row (row 1) with frozen pane starting at row 2
         for col_idx, header in enumerate(headers, start=1):
             cell = ws.cell(row=1, column=col_idx, value=header)
             cell.fill = header_fill
@@ -1113,58 +1285,43 @@ class Oh2ndCollectPanel(QWidget):
             cell.alignment = center_align
             cell.border = border
         ws.freeze_panes = "A2"
-
-        # Auto-filter across all columns
         ws.auto_filter.ref = f"A1:{openpyxl.utils.get_column_letter(len(headers))}1"
 
-        # Data rows with zebra striping
         for row_idx, row_dict in enumerate(self._rows, start=2):
-            # County (from row_dict["county"])
             county = row_dict.get("county", "")
             county_cell = ws.cell(row=row_idx, column=1, value=county)
             county_cell.alignment = left_align
             county_cell.border = border
 
-            # Docket (from row_dict["case_no"]) — original case number
             docket = row_dict.get("case_no", "")
             docket_cell = ws.cell(row=row_idx, column=2, value=docket)
             docket_cell.alignment = center_align
             docket_cell.border = border
 
-            # Case Search (formatted county portal search number, e.g. CA19251)
             search_case_no = row_dict.get("search_case_no", "")
             search_cell = ws.cell(row=row_idx, column=3, value=search_case_no)
             search_cell.alignment = center_align
             search_cell.border = border
 
-            # Date Filed (from row_dict["posted_date"])
             date_filed = row_dict.get("posted_date", "")
             date_filed_cell = ws.cell(row=row_idx, column=4, value=date_filed)
             date_filed_cell.alignment = center_align
             date_filed_cell.border = border
 
-            # Case Name (from row_dict["case_caption"])
             case_name = row_dict.get("case_caption", "")
             case_name_cell = ws.cell(row=row_idx, column=5, value=case_name)
-            case_name_cell.alignment = left_align
-            case_name_cell.border = border
-            case_name_cell.fill = openpyxl.styles.PatternFill(
-                start_color="FFFFFF", end_color="FFFFFF", fill_type="none"
-            )  # ensure no fill override
-            # Apply wrap_text
             case_name_cell.font = openpyxl.styles.Font(name="Segoe UI")
             case_name_cell.alignment = openpyxl.styles.Alignment(
                 horizontal="left", vertical="center", wrap_text=True
             )
+            case_name_cell.border = border
 
-            # No. of Docs Collected (len of downloaded_docs)
             downloaded_docs = row_dict.get("downloaded_docs", [])
             no_docs = len(downloaded_docs) if downloaded_docs else 0
             no_docs_cell = ws.cell(row=row_idx, column=6, value=no_docs)
             no_docs_cell.alignment = int_align
             no_docs_cell.border = border
 
-            # Date Collected (from row_dict["date_collected"]) — format MM/DD/YYYY
             date_collected = row_dict.get("date_collected", "")
             if date_collected:
                 try:
@@ -1179,22 +1336,16 @@ class Oh2ndCollectPanel(QWidget):
             date_collected_cell.number_format = "mm/dd/yyyy"
             date_collected_cell.border = border
 
-        # Zebra striping: apply alternating fills to data rows
         for row_idx in range(2, ws.max_row + 1):
             if row_idx % 2 == 0:
                 for col in range(1, len(headers) + 1):
                     ws.cell(row=row_idx, column=col).fill = alt_fill
 
-        # Set header row height to ~26pt (required for tall header)
         ws.row_dimensions[1].height = 26
-
-        # Set column widths with sensible padding and max caps
-        # County, Docket, Case Search, Date Filed, Case Name, No. of Docs Collected, Date Collected
         col_widths = [16, 14, 14, 38, 38, 16, 16]
         for col_idx, width in enumerate(col_widths, start=1):
             ws.column_dimensions[openpyxl.utils.get_column_letter(col_idx)].width = width
 
-        # Add a bold Total summary row at the bottom using SUM formula
         last_data_row = ws.max_row
         total_row = last_data_row + 1
         ws.cell(row=total_row, column=1, value="TOTAL")
@@ -1203,9 +1354,7 @@ class Oh2ndCollectPanel(QWidget):
         total_cell.font = openpyxl.styles.Font(bold=True)
         total_cell.alignment = int_align
 
-        # Turn off gridlines for clean executive look
         ws.views.sheetView[0].showGridLines = False
-
         wb.save(file_path)
         self.hint.setText(f"Exported {ws.max_row - 1} cases to {Path(file_path).name}")
 
@@ -1217,13 +1366,12 @@ class Oh2ndCollectPanel(QWidget):
                 pass
 
     def _mark_docket_row_done(self, docket: str, docs_count: int) -> None:
-        """Visually mark a row in the left docket table once it finishes searching."""
         if not docket:
             return
         docket_norm = docket.strip().upper()
         for r in range(self.docket_table.rowCount()):
-            case_item = self.docket_table.item(r, 2)  # Col 2 = Case No.
-            county_item = self.docket_table.item(r, 1)  # Col 1 = County
+            case_item = self.docket_table.item(r, 2)
+            county_item = self.docket_table.item(r, 1)
             if not case_item:
                 continue
 
@@ -1231,16 +1379,15 @@ class Oh2ndCollectPanel(QWidget):
             county = county_item.text().strip() if county_item else ""
             formatted_case = _format_case_number(raw_case, county)
 
-            # Match either the raw ROD case number (19251) or formatted (CA19251)
             if docket_norm not in (raw_case.upper(), formatted_case.upper()):
                 continue
 
             if docs_count > 0:
-                bg = QColor(16, 185, 129, 38)   # soft emerald highlight
-                fg = QColor("#6ee7b7")          # light emerald text
+                bg = QColor(16, 185, 129, 38)
+                fg = QColor("#6ee7b7")
             else:
-                bg = QColor(51, 65, 85, 70)     # muted slate highlight (searched, 0 docs)
-                fg = QColor("#94a3b8")          # dimmed text
+                bg = QColor(51, 65, 85, 70)
+                fg = QColor("#94a3b8")
 
             for c in range(self.docket_table.columnCount()):
                 item = self.docket_table.item(r, c)
@@ -1248,33 +1395,16 @@ class Oh2ndCollectPanel(QWidget):
                     item.setBackground(bg)
                     item.setForeground(fg)
 
-            # Keep the latest processed row visible
             self.docket_table.scrollToItem(case_item)
             break
 
     def _on_case_result_from_ohio(self, result: dict[str, Any]) -> None:
-        """Slot connected to Oh2ndWorker.case_result.
-
-        Appends/updates a row in self.matched_table immediately using the exact
-        6-column mapping:
-          Col 0: #            -> 1-based row number
-          Col 1: County       -> result.get("county", "")
-          Col 2: Case No.     -> result.get("docket", "")
-          Col 3: Case Caption -> result.get("case_name", "")
-          Col 4: Filed Date   -> result.get("file_date", "")
-          Col 5: Docs No.     -> str(len(result.get("downloaded_docs") or []))
-        """
         docket = str(result.get("docket", "") or "").strip()
         county = str(result.get("county", "") or "").strip()
         case_name = str(result.get("case_name", "") or "").strip()
         file_date = str(result.get("file_date", "") or "").strip()
         downloaded_docs = list(result.get("downloaded_docs") or [])
         docs_count = str(len(downloaded_docs))
-
-        # Keep self._rows and self._filtered_rows in sync for Search,
-        # Export to Excel, Copy Case #, and bottom selection hint.
-        # Search case number — use the docket value directly (already in format
-        # such as CA30766 for Montgomery County).
         search_case_no = docket
 
         row_dict = {
@@ -1295,10 +1425,9 @@ class Oh2ndCollectPanel(QWidget):
         if not updated_existing:
             self._rows.append(row_dict)
 
-        # Update or append row directly in self.matched_table
         existing_row = None
         for r in range(self.matched_table.rowCount()):
-            item = self.matched_table.item(r, 2)  # Col 2 = Case No.
+            item = self.matched_table.item(r, 2)
             if item and item.text() == docket and docket:
                 existing_row = r
                 break
@@ -1322,7 +1451,6 @@ class Oh2ndCollectPanel(QWidget):
         self.matched_table.setItem(row, 4, QTableWidgetItem(file_date))
         self.matched_table.setItem(row, 5, docs_item)
 
-        # Mark the matching row as completed in the left table
         self._mark_docket_row_done(docket, len(downloaded_docs))
 
         self._filtered_rows = list(self._rows)
