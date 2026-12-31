@@ -1020,11 +1020,34 @@ class Oh2ndCollectPanel(QWidget):
         """Current connection state: idle | connecting | connected | failed."""
         return self._connect_state
 
+    def is_active_panel(self) -> bool:
+        """Return True if this panel is currently active in the main window."""
+        # This will be set by the main window when switching panels
+        return getattr(self, "_is_active", False)
+
+    def set_active(self, active: bool) -> None:
+        """Set whether this panel is currently active."""
+        self._is_active = active
+
     def update_config(self, new_config: dict[str, Any]) -> None:
         self.config = new_config
 
     def clear_connection(self) -> None:
         pass
+
+    def disconnect(self) -> None:
+        """Stop any running worker, close browser, reset state, preserve table data."""
+        # Stop any running worker
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.requestInterruption()
+            self._worker.wait(2000)  # Brief wait for graceful shutdown
+
+        # Reset connection state to idle
+        self._connect_state = "idle"
+
+        # Emit state change so main window can update Connect button (only if active)
+        if self.is_active_panel() and self.on_state_changed is not None:
+            self.on_state_changed()
 
     def close_month_browser(self) -> bool:
         return True

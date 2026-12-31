@@ -551,8 +551,10 @@ class NYAD2Adapter(CourtAdapter):
             and candidate_parts.path == url_parts.path
         )
 
-    def _open_handdowns_page(self, page: Page, url: str) -> None:
+    def _open_handdowns_page(self, page: Page, url: str) -> Page:
         successful_response = False
+        # Save reference to the original page for proper cleanup in finally block
+        original_page = page
 
         def observe_response(response: Any) -> None:
             nonlocal successful_response
@@ -569,7 +571,7 @@ class NYAD2Adapter(CourtAdapter):
         try:
             response = page.goto(url, wait_until="domcontentloaded", timeout=nav_timeout)
             if response is None:
-                return
+                return original_page
 
             if self._is_cloudflare_challenge_response(response, page):
                 callback = self.on_human_verification
@@ -639,17 +641,22 @@ class NYAD2Adapter(CourtAdapter):
                         "Cloudflare is still showing its verification challenge. "
                         "Complete it in the visible browser before retrying."
                     )
-                return
+                return page
 
             if response.status < 400:
-                return
+                return original_page
 
             raise RuntimeError(
                 f"Handdowns page returned HTTP {response.status}; "
                 "available months and documents could not be read."
             )
         finally:
-            page.remove_listener("response", observe_response)
+            # Remove listener from the ORIGINAL page, not the potentially reassigned page variable
+            if original_page is not None:
+                try:
+                    original_page.remove_listener("response", observe_response)
+                except Exception:
+                    pass  # Page may already be closed/stopped
 
     def _handdown_calendar_events(
         self, page: Page, base_url: str
@@ -801,7 +808,7 @@ class NYAD2Adapter(CourtAdapter):
         )
         page = self._require_page()
         handdowns_url = self.config["urls"]["handdowns"]
-        self._open_handdowns_page(page, handdowns_url)
+        page = self._open_handdowns_page(page, handdowns_url)
         calendar_events = self._handdown_calendar_events(page, handdowns_url)
         if calendar_events:
             months = {
@@ -853,7 +860,7 @@ class NYAD2Adapter(CourtAdapter):
         )
         page = self._require_page()
         handdowns_url = self.config["urls"]["handdowns"]
-        self._open_handdowns_page(page, handdowns_url)
+        page = self._open_handdowns_page(page, handdowns_url)
         page.wait_for_selector(self._handdowns_selector("calendar_heading"))
         page.evaluate(
             """({year, month}) => {
@@ -882,7 +889,7 @@ class NYAD2Adapter(CourtAdapter):
         """Discover the month's motion lists and decisions, newest first."""
         page = self._require_page()
         base_url = month.url or self.config["urls"]["handdowns"]
-        self._open_handdowns_page(page, base_url)
+        page = self._open_handdowns_page(page, base_url)
 
         calendar_events = self._handdown_calendar_events(page, base_url)
         if calendar_events:
@@ -987,7 +994,7 @@ class NYAD2Adapter(CourtAdapter):
         """
         page = self._require_page()
         base_url = self.config["urls"]["handdowns"]
-        self._open_handdowns_page(page, base_url)
+        page = self._open_handdowns_page(page, base_url)
 
         calendar_events = self._handdown_calendar_events(page, base_url)
         grouped: dict[tuple[int, int], list[HandDown]] = {}
@@ -1048,7 +1055,7 @@ class NYAD2Adapter(CourtAdapter):
 
         handdowns_url = self.config["urls"]["handdowns"]
         if page.url != handdowns_url:
-            self._open_handdowns_page(page, handdowns_url)
+            page = self._open_handdowns_page(page, handdowns_url)
 
         fetch_result = self._fetch_pdf(page, handdown.url)
         if not isinstance(fetch_result, dict):
@@ -1410,15 +1417,51 @@ class NYAD2Adapter(CourtAdapter):
                     )
                 verification_attempted = True
                 logger.info("Waiting for %s verification on %s...", kind, docket)
-                callback = self.on_human_verification
-                if callback is None or not callback(
-                    docket,
-                    self._verification_watchdog(
-                        page, lambda: self._manual_verification_complete(page, docket)
-                    ),
-                ):
-                    raise HumanVerificationRequired()
-                logger.info("Verification completed — resuming...")
+
+                # ----- Manual verification flow (no CDP polling) -----
+                # 1. Disconnect Playwright CDP cleanly so the browser stays alive
+                #    on the CDP port but is no longer driven by this adapter.
+                self._disconnect_cdp_clean()
+
+                # 2. Poll /json/list to wait for the user to complete the challenge
+                port = self._cdp_session.port
+                while True:
+                    try:
+                        data = urllib.request.urlopen(
+                            f"http://127.0.0.1:{port}/json/list", timeout=5.0
+                        ).read()
+                        tabs = json.loads(data.decode("utf-8"))
+                    except Exception:
+                        tabs = []
+
+                    if tabs:
+                        # Find the CaseSearch tab (or use the first tab)
+                        tab = tabs[0]
+                        for t in tabs:
+                            if "nyscef" in t.get("url", "").lower() and "casesearch" in t.get("url", "").lower():
+                                tab = t
+                                break
+
+                        title = tab.get("title", "")
+                        url_val = tab.get("url", "")
+                        if self.on_log is not None:
+                            self.on_log(
+                                f"Waiting for manual Cloudflare verification — "
+                                f"tab title: {title!r}, url: {url_val}"
+                            )
+
+                        # Stop waiting when the challenge is gone
+                        if (
+                            "just a moment" not in title.casefold()
+                            and "challenges.cloudflare.com" not in url_val.casefold()
+                        ):
+                            break
+                    time.sleep(3)
+                # -------------------------------------------------------
+
+                # 3. Re-attach CDP to the now-cleared tab and get the NEW page object
+                logger.info("Verification completed — reattaching for fresh page object...")
+                page = self._reattach_cdp()
                 continue
 
             inputs = page.locator(selector)
@@ -1551,15 +1594,56 @@ class NYAD2Adapter(CourtAdapter):
             verification_attempted = True
             post_submit_verification = True
             logger.info("Waiting for %s verification on %s...", kind, docket)
-            callback = self.on_human_verification
-            if callback is None or not callback(
-                docket,
-                self._verification_watchdog(
-                    page, lambda: self._manual_verification_complete(page, docket)
-                ),
-            ):
-                raise HumanVerificationRequired()
-            logger.info("Verification completed — resuming...")
+
+            # ----- Manual verification flow (no CDP polling) -----
+            # 1. Disconnect Playwright CDP cleanly so the browser stays alive
+            #    on the CDP port but is no longer driven by this adapter.
+            #    This prevents the Turnstile loop that occurs when Playwright
+            #    stays attached and keeps polling the page.
+            self._disconnect_cdp_clean()
+
+            # 2. Poll /json/list to wait for the user to complete the challenge
+            #    in the visible Chrome window. The tab's URL/title will transition
+            #    from "Just a moment…" to the CaseSearch page.
+            port = self._cdp_session.port
+            while True:
+                try:
+                    data = urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/json/list", timeout=5.0
+                    ).read()
+                    tabs = json.loads(data.decode("utf-8"))
+                except Exception:
+                    tabs = []
+
+                if tabs:
+                    # Find the CaseSearch tab (or use the first tab)
+                    tab = tabs[0]
+                    for t in tabs:
+                        if "nyscef" in t.get("url", "").lower() and "casesearch" in t.get("url", "").lower():
+                            tab = t
+                            break
+
+                    title = tab.get("title", "")
+                    url_val = tab.get("url", "")
+                    if self.on_log is not None:
+                        self.on_log(
+                            f"Waiting for manual Cloudflare verification — "
+                            f"tab title: {title!r}, url: {url_val}"
+                        )
+
+                    # Stop waiting when the challenge is gone and we're back on CaseSearch
+                    if (
+                        "just a moment" not in title.casefold()
+                        and "challenges.cloudflare.com" not in url_val.casefold()
+                        and "nyscef" in url_val.casefold()
+                    ):
+                        break
+                time.sleep(3)
+            # -------------------------------------------------------
+
+            # 3. Re-attach CDP to the now-cleared tab and get the NEW page object
+            logger.info("Verification completed — reattaching for fresh page object...")
+            page = self._reattach_cdp()
             deadline = time.monotonic() + grace_ms / 1000
 
     def case_caption(self) -> str:

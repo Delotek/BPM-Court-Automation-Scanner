@@ -549,6 +549,7 @@ class CollectTab(QWidget):
         self._month_browser_worker: MonthBrowserWorker | None = None
         self._expanded_log_dialog: _ExpandedLogDialog | None = None
 
+        self._connect_state: str = "idle"  # idle | connecting | connected | failed
         self._active_mode: str = "idle"
         self._retrieval_running: bool = False
         self._run_started_at: float | None = None
@@ -1545,6 +1546,45 @@ class CollectTab(QWidget):
 
     def is_busy(self) -> bool:
         return self._worker is not None and self._worker.isRunning()
+
+    def connection_state(self) -> str:
+        """Current connection state: idle | connecting | connected | failed."""
+        return self._connect_state
+
+    def set_connection_state(self, state: str) -> None:
+        """Update the connection state and emit state change if it changed."""
+        if state != self._connect_state:
+            self._connect_state = state
+            # Only emit state change if this panel is currently active
+            if self.is_active_panel() and self._on_state_changed:
+                self._on_state_changed()
+
+    def is_active_panel(self) -> bool:
+        """Return True if this panel is currently active in the main window."""
+        # This will be set by the main window when switching panels
+        return getattr(self, "_is_active", False)
+
+    def set_active(self, active: bool) -> None:
+        """Set whether this panel is currently active."""
+        self._is_active = active
+
+    def on_connect(self) -> None:
+        """Placeholder for interface consistency. NY uses main window's ConnectBrowserWorker."""
+        pass
+
+    def disconnect(self) -> None:
+        """Stop any running worker, close browser, reset state, preserve table data."""
+        # Stop any running scan worker
+        if self._worker is not None and self._worker.isRunning():
+            self._worker.request_stop()
+            self._worker.wait(2000)  # Brief wait for graceful shutdown
+
+        # Reset connection state to idle
+        self._connect_state = "idle"
+
+        # Emit state change so main window can update Connect button
+        if self._on_state_changed:
+            self._on_state_changed()
 
     def _set_busy_ui(self, busy: bool) -> None:
         self.month_combo.setEnabled(not busy)

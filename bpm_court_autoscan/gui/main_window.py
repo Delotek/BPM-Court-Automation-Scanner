@@ -933,6 +933,9 @@ class MainWindow(QMainWindow):
         self.auto_process_tab.lexis_site_changed.connect(self._on_auto_process_lexis_site_changed)
 
         self._court_panels = {"ny_ad2": self.collect_tab}
+        # Set initial NY panel as active
+        if hasattr(self.collect_tab, "set_active"):
+            self.collect_tab.set_active(True)
         self.court_stack = QStackedWidget()
         self.court_stack.addWidget(self.collect_tab)
         self.tab_stack.addWidget(self.court_stack)
@@ -990,8 +993,11 @@ class MainWindow(QMainWindow):
                 self.court_combo.blockSignals(False)
                 return
             else:
-                # Stop the active job and then switch
+                # Stop the active job and disconnect browser
                 self.collect_tab.stop_active_worker()
+                # Disconnect the outgoing panel
+                if hasattr(self.collect_tab, "disconnect"):
+                    self.collect_tab.disconnect()
 
         text = self.court_combo.currentText()
         if text == "New York — AD2 (NYSCEF)":
@@ -1001,11 +1007,19 @@ class MainWindow(QMainWindow):
         else:
             return
 
+        # Deactivate the old panel before switching
+        old_panel = self._get_active_panel()
+        if hasattr(old_panel, "set_active"):
+            old_panel.set_active(False)
+
         if court_id not in self._court_panels:
             panel = create_court_panel(court_id, self.config, self.set_status, self._refresh_secondary_tabs, self)
             self._court_panels[court_id] = panel
             self.court_stack.addWidget(panel)
         self.collect_tab = self._court_panels[court_id]
+        # Activate the new panel
+        if hasattr(self.collect_tab, "set_active"):
+            self.collect_tab.set_active(True)
         self.court_stack.setCurrentWidget(self.collect_tab)
         self.collect_tab.update_config(self.config)
         self._connect_failed = False
@@ -1198,6 +1212,9 @@ class MainWindow(QMainWindow):
         self._connecting = False
         self._connected = count > 0
         self._connect_failed = count <= 0
+        # Update NY panel's connection state
+        if hasattr(self.collect_tab, "set_connection_state"):
+            self.collect_tab.set_connection_state("connected" if count > 0 else "failed")
         self._set_connect_buttons()
         if count > 0:
             message = f"Connected — {count} months available"
@@ -1210,6 +1227,9 @@ class MainWindow(QMainWindow):
         self._connecting = False
         self._connected = True
         self._connect_failed = False
+        # Update NY panel's connection state
+        if hasattr(self.collect_tab, "set_connection_state"):
+            self.collect_tab.set_connection_state("connected")
         self._set_connect_buttons()
         self.set_status(f"Connected — {len(months)} months available")
 
@@ -1217,6 +1237,9 @@ class MainWindow(QMainWindow):
         self._connecting = False
         self._connected = False
         self._connect_failed = True
+        # Update NY panel's connection state
+        if hasattr(self.collect_tab, "set_connection_state"):
+            self.collect_tab.set_connection_state("failed")
         self.collect_tab.append_log(f"Connection failed: {error}", "ERROR")
         self._set_connect_buttons()
         self.set_status("Connection failed — click Connect to retry")
@@ -1231,6 +1254,9 @@ class MainWindow(QMainWindow):
         self.collect_tab.append_log("Court browser closed.", "INFO")
         self._set_connect_buttons()
         self.set_status("Disconnected.")
+        # Update NY panel's connection state
+        if hasattr(self.collect_tab, "set_connection_state"):
+            self.collect_tab.set_connection_state("idle")
 
     def _on_connect_worker_finished(self) -> None:
         worker = self._connect_worker
@@ -1242,6 +1268,9 @@ class MainWindow(QMainWindow):
         if not self._connected:
             self._connecting = False
             self._set_connect_buttons()
+            # Update NY panel's connection state
+            if hasattr(self.collect_tab, "set_connection_state"):
+                self.collect_tab.set_connection_state("idle")
 
     def _disconnect_court_browser(self) -> bool:
         worker = self._connect_worker
