@@ -1052,10 +1052,20 @@ class MainWindow(QMainWindow):
         if court is None:
             return
 
+        # Map display text to court_id for panel lookup
+        if court == "New York — AD2 (NYSCEF)":
+            court_id = "ny_ad2"
+        elif court == "Ohio — 2nd District (OHCOA)":
+            court_id = "Ohio"
+        else:
+            court_id = "ny_ad2"  # fallback
+
+        panel = self._court_panels.get(court_id)
+
         # Get connection state from the active panel
         connection_state = "idle"  # Default for NY AD2
-        if hasattr(self._court_panels.get(court), "connection_state"):
-            connection_state = self._court_panels.get(court).connection_state()
+        if panel is not None and hasattr(panel, "connection_state"):
+            connection_state = panel.connection_state()
 
         # Update connect button state based on connection state
         self._connected = (connection_state == "connected")
@@ -1067,8 +1077,8 @@ class MainWindow(QMainWindow):
         self.workflow_guide_btn.setVisible(court == NY_AD2_COURT_LABEL)
 
         # Update status bar - only active court should update it
-        if hasattr(self._court_panels.get(court), "update_status_bar"):
-            self._court_panels.get(court).update_status_bar()
+        if panel is not None and hasattr(panel, "update_status_bar"):
+            panel.update_status_bar()
 
     def _sync_connect_btn_size(self) -> None:
         scale = self._ui_scale
