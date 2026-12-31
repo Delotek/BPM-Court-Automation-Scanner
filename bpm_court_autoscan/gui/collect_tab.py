@@ -970,21 +970,24 @@ class CollectTab(QWidget):
         action_row = QHBoxLayout()
         action_row.setSpacing(4)
 
-        self.open_pdfs_btn = QPushButton("Open PDFs")
-        self.open_pdfs_btn.setToolTip("Open PDFs Folder")
+        self.open_pdfs_btn = QPushButton("Open Folder")
+        self.open_pdfs_btn.setToolTip("Open output folder")
         self.open_pdfs_btn.setSizePolicy(
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
         self.open_pdfs_btn.clicked.connect(self.open_output_folder)
         action_row.addWidget(self.open_pdfs_btn)
 
-        self.mark_btn = QPushButton("Mark / Unmark")
-        self.mark_btn.setToolTip("Mark / Unmark selected as done")
-        self.mark_btn.setSizePolicy(
+        self.scan_selected_btn = QPushButton("Re-scan Selected")
+        self.scan_selected_btn.setToolTip(
+            "Re-scan and download the checked or selected case(s)"
+        )
+        self.scan_selected_btn.setSizePolicy(
             QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed
         )
-        self.mark_btn.clicked.connect(self.toggle_selected_done)
-        action_row.addWidget(self.mark_btn)
+        self.scan_selected_btn.setEnabled(False)
+        self.scan_selected_btn.clicked.connect(self.scan_selected_cases)
+        action_row.addWidget(self.scan_selected_btn)
 
         self.copy_case_btn = QPushButton("Copy Case #")
         self.copy_case_btn.setToolTip("Copy Case # of selected rows")
@@ -996,7 +999,7 @@ class CollectTab(QWidget):
 
         for button in (
             self.open_pdfs_btn,
-            self.mark_btn,
+            self.scan_selected_btn,
             self.copy_case_btn,
         ):
             button.setProperty("compactToolbar", True)
@@ -1029,6 +1032,7 @@ class CollectTab(QWidget):
         hit_hdr.setStretchLastSection(True)
         hit_hdr.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
         self.hit_table.itemSelectionChanged.connect(self._update_detail_strip)
+        self.hit_table.itemChanged.connect(self._on_hit_item_changed)
         self.hit_table.cellDoubleClicked.connect(self._on_hit_double_clicked)
         layout.addWidget(self.hit_table, 1)
 
@@ -1593,6 +1597,12 @@ class CollectTab(QWidget):
         self.start_scan_btn.setEnabled(not busy and self._can_start_scan())
         self.load_docket_list_btn.setEnabled(not busy)
         self.stop_btn.setEnabled(busy)
+        if hasattr(self, "scan_selected_btn"):
+            self.scan_selected_btn.setEnabled(
+                not busy
+                and bool(self.current_month_key())
+                and bool(self._selected_hit_dockets(include_checked=True))
+            )
 
     def update_config(self, new_config: dict[str, Any]) -> None:
         self.config = new_config
@@ -1839,6 +1849,8 @@ class CollectTab(QWidget):
             titles_joined = " | ".join(info.get("titles", []))
             self.hit_table.setItem(row, 6, QTableWidgetItem(titles_joined))
 
+        self._update_scan_selected_btn()
+
     def _refresh_summaries(self) -> None:
         docs_map = self._state.get("documents", {})
         total_docs = len(docs_map) if docs_map else len(self._documents)
@@ -1880,7 +1892,20 @@ class CollectTab(QWidget):
                     dockets.append(d)
         return dockets
 
+    def _on_hit_item_changed(self, item: QTableWidgetItem) -> None:
+        if item.column() == 0:
+            self._update_scan_selected_btn()
+
+    def _update_scan_selected_btn(self) -> None:
+        if not hasattr(self, "scan_selected_btn"):
+            return
+        has_selection = bool(self._selected_hit_dockets(include_checked=True))
+        self.scan_selected_btn.setEnabled(
+            not self.is_busy() and bool(self.current_month_key()) and has_selection
+        )
+
     def _update_detail_strip(self) -> None:
+        self._update_scan_selected_btn()
         selected = self.hit_table.selectionModel().selectedRows()
         if not selected:
             self.detail_label.setText(
@@ -2524,6 +2549,45 @@ class CollectTab(QWidget):
             out_dir = manual_collect_dir()
             out_dir.mkdir(parents=True, exist_ok=True)
         QDesktopServices.openUrl(QUrl.fromLocalFile(str(out_dir)))
+
+    def scan_selected_cases(self) -> None:
+        if self.is_busy():
+            self._on_status("Another browser action is already running.")
+            return
+
+        month_key = self.current_month_key()
+        if not month_key:
+            self._on_status("Select a month first.")
+            return
+
+        dockets = self._selected_hit_dockets(include_checked=True)
+        if not dockets:
+            self._on_status(
+                "Check or select one or more rows in Matched Cases to re-scan."
+            )
+            return
+
+        self.progress_bar.setRange(0, len(dockets))
+        self.progress_bar.setValue(0)
+        self.progress_docket_label.setText("Starting…")
+        self.append_log(
+            f"Re-scanning {len(dockets)} selected case(s): {', '.join(dockets)}",
+            "PROCESSING",
+        )
+
+        # Keep the currently selected left-table document(s) highlighted in progress
+        self._active_scan_docs = set(self._selected_doc_filenames())
+        self._last_scan_docs = set(self._active_scan_docs)
+
+        worker = make_scan_worker(
+            config=self.config,
+            month_key=month_key,
+            selected_documents=None,
+            manual_dockets=dockets,
+            rescan=True,
+            parent=self,
+        )
+        self._start_worker(worker, self._on_scan_finished, mode="scanning")
 
     def toggle_selected_done(self) -> None:
         dockets = self._selected_hit_dockets(include_checked=True)

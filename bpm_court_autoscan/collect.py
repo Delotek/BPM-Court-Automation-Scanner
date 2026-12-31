@@ -380,8 +380,25 @@ def scan_month(
             work_items: list[tuple[str, str, str, str]] = []  # (source_doc, source_date, docket, title)
     
             if manual_dockets is not None:
+                # For manual_dockets with rescan=True, look up the docket's existing
+                # source information from state so PDFs download to the correct folder.
                 for docket in manual_dockets:
-                    work_items.append(("manual_docket_list", "", docket, ""))
+                    # Try to find source_doc from state["results"] first
+                    existing_result = state.get("results", {}).get(docket, {})
+                    source_doc = existing_result.get("source_doc", "")
+                    source_date = existing_result.get("source_date", "")
+
+                    # Fallback: search state["documents"] for a document that lists this docket
+                    if not source_doc:
+                        for fname, doc_info in state.get("documents", {}).items():
+                            dockets_list = doc_info.get("dockets", [])
+                            if docket in dockets_list:
+                                source_doc = fname
+                                source_date = doc_info.get("date", "")
+                                break
+
+                    # work_items tuple: (source_doc, source_date, docket, title)
+                    work_items.append((source_doc or "manual_docket_list", source_date, docket, ""))
                 _emit(on_log, f"Loaded {len(work_items)} dockets from testing list.")
             else:
                 # selected_documents=None: load all (CLI backward compat)

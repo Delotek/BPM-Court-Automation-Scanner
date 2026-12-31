@@ -256,14 +256,32 @@ def merge_scan_result(
         return state
 
     existing = results.get(docket, {})
+
+    # When rescan=True with manual_dockets, the incoming result may have empty
+    # source_doc/source_date/source_filename (no source document). Preserve
+    # existing values if the incoming ones are blank, so the Date column and
+    # download folder logic don't break.
+    incoming_source_doc = str(result.get("source_doc", "")).strip()
+    incoming_source_date = str(result.get("source_date", "")).strip()
+    incoming_source_filename = str(result.get("source_filename", "")).strip()
+
+    existing_source_doc = str(existing.get("source_doc", "")).strip()
+    existing_source_date = str(existing.get("source_date", "")).strip()
+    existing_source_filename = str(existing.get("source_filename", "")).strip()
+
+    final_source_doc = incoming_source_doc or existing_source_doc
+    final_source_date = incoming_source_date or existing_source_date
+    final_source_filename = incoming_source_filename or existing_source_filename
+
     merged = {
         "status": result["status"],
         "titles": list(result.get("titles", [])),
         "caption": result.get("caption", ""),
         "brief_count": int(result.get("brief_count", len(result.get("titles", [])))),
         "scanned_at": result.get("scanned_at") or utc_now_iso(),
-        "source_doc": result.get("source_doc", existing.get("source_doc", "")),
-        "source_date": result.get("source_date", existing.get("source_date", "")),
+        "source_doc": final_source_doc,
+        "source_date": final_source_date,
+        "source_filename": final_source_filename,
         "note": result.get("note", ""),
         # Preserve download metadata across re-scan if already downloaded
         "downloaded_files": list(
