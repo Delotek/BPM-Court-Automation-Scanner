@@ -198,7 +198,7 @@ class _ExpandedLogDialog(QDialog):
 
     def __init__(self, text: str, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setWindowTitle("Developer Scan Log")
+        self.setWindowTitle("System Log")
         app = QApplication.instance()
         ui_scale = app.property("bpm_ui_scale") if app is not None else 1.0
         scale = float(ui_scale) if isinstance(ui_scale, (int, float)) else 1.0
@@ -902,8 +902,8 @@ class CollectTab(QWidget):
         pills_row.setSpacing(6)
 
         pill_specs = (
-            ("pill_briefs", "0 Saved",
-             "Target PDFs found (Briefs, Pleadings & Motions)",
+            ("pill_briefs", "0 BPM",
+             "0 Briefs   0 Pleadings   0 Motions",
              "#112b26", "#1d4d42", "#34d399", "600"),
             ("pill_scanned", "0 No Match",
              "Cases without a match: NO_BRIEF, NOT_FOUND, or ERROR",
@@ -1122,6 +1122,28 @@ class CollectTab(QWidget):
         if seen:
             return max(len(seen), len(results))
         return len(results)
+
+    @staticmethod
+    def _classify_bpm_doc(filename: str) -> str:
+        stem = str(filename or "").strip()
+        name = stem.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+        if name.lower().endswith(".pdf"):
+            name = name[:-4]
+        parts = name.split("_", 2)
+        label = parts[2] if len(parts) >= 3 else name
+        low = label.lower()
+        if "brief" in low:
+            return "Briefs"
+        if "petition" in low or "pleading" in low:
+            return "Pleadings"
+        if (
+            "motion" in low
+            or "application" in low
+            or "memorandum" in low
+            or low.startswith("response")
+        ):
+            return "Motions"
+        return "Briefs"
 
     def _selected_doc_filenames(self) -> list[str]:
         selected_rows = sorted(
@@ -1467,8 +1489,28 @@ class CollectTab(QWidget):
                     "color: #64748b; font-size: 11px; background: transparent;"
                 )
 
+        # Compute live BPM breakdown by document type for the Saved pill tooltip
+        briefs_cnt = 0
+        pleadings_cnt = 0
+        motions_cnt = 0
+        for info in selected_results.values():
+            doc_names = list(info.get("downloaded_files") or info.get("titles") or [])
+            if info.get("status") != HIT and not doc_names:
+                continue
+            for doc_name in doc_names:
+                category = self._classify_bpm_doc(str(doc_name))
+                if category == "Pleadings":
+                    pleadings_cnt += 1
+                elif category == "Motions":
+                    motions_cnt += 1
+                else:
+                    briefs_cnt += 1
+
         # Bottom summary pills
-        self.pill_briefs.setText(f"{briefs_found} Saved")
+        self.pill_briefs.setText(f"{briefs_found} BPM")
+        self.pill_briefs.setToolTip(
+            f"{briefs_cnt} Briefs   {pleadings_cnt} Pleadings   {motions_cnt} Motions"
+        )
         self.pill_scanned.setText(f"{unmatched_count} No Match")
         self.pill_remaining.setText(f"{remaining_cases} Left")
         self.pill_elapsed.setText(_format_duration(elapsed_sec))
@@ -2215,6 +2257,9 @@ class CollectTab(QWidget):
             self._refresh_all_views()
 
     def clear_connection(self) -> None:
+        # Never leave the panel reporting "connected"/"connecting" after a
+        # disconnect or Clear & Reset — the header sync reads this state.
+        self.set_connection_state("idle")
         self._months = []
         self.month_combo.blockSignals(True)
         self.month_combo.clear()

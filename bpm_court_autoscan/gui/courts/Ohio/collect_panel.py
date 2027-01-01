@@ -2,17 +2,18 @@ from __future__ import annotations
 
 import re
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from bpm_court_autoscan import manual_collect_dir, ohio_dir
-
-from PySide6.QtCore import Qt, QUrl, QTimer
-from PySide6.QtGui import QColor, QDesktopServices
+import openpyxl
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
     QComboBox,
+    QDialog,
     QFileDialog,
     QFrame,
     QGridLayout,
@@ -21,18 +22,21 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMessageBox,
+    QPlainTextEdit,
     QProgressBar,
     QPushButton,
+    QSizePolicy,
     QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
-import openpyxl
-from datetime import datetime
 
+from bpm_court_autoscan import manual_collect_dir, ohio_dir
 from bpm_court_autoscan.courts.Ohio.worker import Oh2ndWorker
+from bpm_court_autoscan.gui.responsive import scale_px
+from bpm_court_autoscan.gui.theme import mono_font
 
 _OH2ND_STYLE = """
 QWidget#Oh2ndPanel {
@@ -169,7 +173,7 @@ QFrame#CurrentActivityCard {
 
 QLabel#ProgressMeta {
     color: #94a3b8;
-    font-size: 10px;
+    font-size: 11px;
     background: transparent;
 }
 
@@ -260,6 +264,66 @@ QSplitter::handle {
 """
 
 
+def _expand_icon() -> QIcon:
+    """Same diagonal expand arrow icon used by New York's CollectTab."""
+    pixmap = QPixmap(24, 24)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+    pen = QPen(QColor("#cbd5e1"), 2.4)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    painter.setPen(pen)
+    painter.drawLine(7, 17, 17, 7)
+    painter.drawLine(9, 7, 17, 7)
+    painter.drawLine(17, 7, 17, 15)
+    painter.end()
+    return QIcon(pixmap)
+
+
+class _ExpandedLogDialog(QDialog):
+    """Modal dialog showing the full System log."""
+
+    def __init__(self, text: str, parent: QWidget | None = None) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("System Log")
+        app = QApplication.instance()
+        ui_scale = app.property("bpm_ui_scale") if app is not None else 1.0
+        scale = float(ui_scale) if isinstance(ui_scale, (int, float)) else 1.0
+        screen = self.screen() or QApplication.primaryScreen()
+        avail = screen.availableGeometry() if screen is not None else None
+        target_w, target_h = scale_px(820, scale), scale_px(520, scale)
+        if avail is not None:
+            target_w = min(target_w, int(avail.width() * 0.90))
+            target_h = min(target_h, int(avail.height() * 0.90))
+        self.resize(target_w, target_h)
+        layout = QVBoxLayout(self)
+        self.log_view = QPlainTextEdit()
+        self.log_view.setObjectName("ScanLog")
+        self.log_view.setReadOnly(True)
+        self.log_view.setFont(mono_font(9))
+        self.log_view.setPlainText(text)
+        layout.addWidget(self.log_view)
+
+        btn_row = QHBoxLayout()
+        clear_btn = QPushButton("🗑  Clear Log")
+        clear_btn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        clear_btn.clicked.connect(self.log_view.clear)
+        btn_row.addWidget(clear_btn)
+        btn_row.addStretch()
+
+        close_btn = QPushButton("Close")
+        close_btn.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        close_btn.setMinimumWidth(close_btn.sizeHint().width())
+        close_btn.clicked.connect(self.accept)
+        btn_row.addWidget(close_btn)
+        layout.addLayout(btn_row)
+
+    def set_log_text(self, text: str) -> None:
+        self.log_view.setPlainText(text)
+
+
 def _format_duration(seconds: float) -> str:
     total = max(0, int(round(seconds)))
     mins, secs = divmod(total, 60)
@@ -293,7 +357,7 @@ def _format_case_number(raw_case_no: str, county: str) -> str:
     if not raw:
         return ""
 
-    first = re.split(r"[;&,]", raw)[0].strip()
+    first = re.split(r"[;&,]|\band\b", raw, flags=re.IGNORECASE)[0].strip()
     c = (county or "").strip().lower()
 
     if "montgomery" in c:
@@ -336,7 +400,18 @@ def _format_case_number(raw_case_no: str, county: str) -> str:
     return raw
 
 
+def _normalize_docket_key(raw_case_no: str) -> str:
+    """Normalize a case number for identity comparisons (dedupe / row match).
+
+    Strips separators and uppercases so ``2002 CA 123``, ``CA123``-style
+    spellings of the same docket compare equal.
+    """
+    return re.sub(r"[^A-Za-z0-9]", "", str(raw_case_no or "")).upper()
+
+
 class Oh2ndCollectPanel(QWidget):
+    LOG_SEPARATOR = "--------------------------------------------------"
+
     def __init__(
         self,
         config: Any,
@@ -353,6 +428,7 @@ class Oh2ndCollectPanel(QWidget):
         self.on_state_changed = on_state_changed
         self._busy = False
         self._worker: Oh2ndWorker | None = None
+        self._expanded_log_dialog: _ExpandedLogDialog | None = None
         self._selected_year: str = ""
         self._rows: list[dict[str, str]] = []
         self._filtered_rows: list[dict[str, str]] = []
@@ -363,15 +439,13 @@ class Oh2ndCollectPanel(QWidget):
         self._last_elapsed_seconds: float = 0.0
         self._active_county_label: str = ""
         self._dl_total: int = 0
-        # Live per-case counters for the Scan & Download progress card.
+        # Live per-case counters for the Scan Progress card.
         self._downloaded_count: int = 0  # total BPM documents across cases
         self._no_match_count: int = 0    # cases with 0 docs and no error
         self._failed_count: int = 0      # cases that errored
         self._dl_processed: int = 0      # cases finished (all statuses)
         self._dl_active: bool = False
         # Live BPM breakdown by document type (hover tooltip on the BPM pill).
-        # Keyed by docket so a re-emitted case_result replaces (never
-        # double-counts) that case's previous breakdown.
         self._dl_doc_types: dict[str, tuple[int, int, int]] = {}  # docket -> (briefs, pleadings, motions)
         self._dl_briefs: int = 0
         self._dl_pleadings: int = 0
@@ -482,83 +556,116 @@ class Oh2ndCollectPanel(QWidget):
         self.stop_btn.setEnabled(False)
         self.stop_btn.clicked.connect(self._stop)
 
-        self.rescan_btn = QPushButton("Re-scan")
-        self.rescan_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.rescan_btn.clicked.connect(self._scan)
-
-        for b in (self.scan_btn, self.stop_btn, self.rescan_btn):
+        for b in (self.scan_btn, self.stop_btn):
             btn_row.addWidget(b)
         left_layout.addLayout(btn_row)
 
-        # ── Compact Ohio Scan & Download Progress Card ─────────────────
-        progress_card = QFrame()
-        progress_card.setObjectName("LogCard")
-        progress_layout = QVBoxLayout(progress_card)
-        progress_layout.setContentsMargins(10, 7, 10, 7)
-        progress_layout.setSpacing(4)
+        # ── Scan Progress Card (matches New York CollectTab) ───────────
+        self.log_card = QFrame()
+        self.log_card.setObjectName("LogCard")
+        self.log_card.setSizePolicy(
+            QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Maximum
+        )
+        progress_layout = QVBoxLayout(self.log_card)
+        progress_layout.setContentsMargins(12, 10, 12, 10)
+        progress_layout.setSpacing(6)
 
-        # 1. Header: Scan & Download • dot • status --- county • x/y cases
+        # 1. Header row: Title • Dot • Status  ---stretch---  0 of 0 cases done • 0%  [↗]
         hdr_row = QHBoxLayout()
         hdr_row.setContentsMargins(0, 0, 0, 0)
-        hdr_row.setSpacing(5)
+        hdr_row.setSpacing(6)
 
-        title_lbl = QLabel("Scan & Download")
-        title_lbl.setStyleSheet(
-            "color: #f1f5f9; font-weight: 700; font-size: 11px; background: transparent;"
+        self.scan_progress_title = QLabel("Scan Progress")
+        self.scan_progress_title.setStyleSheet(
+            "color: #f1f5f9; font-weight: 600; font-size: 12px; background: transparent;"
         )
-        hdr_row.addWidget(title_lbl)
+        hdr_row.addWidget(self.scan_progress_title)
 
         self.scan_status_dot = QFrame()
-        self.scan_status_dot.setFixedSize(6, 6)
+        self.scan_status_dot.setFixedSize(8, 8)
         self.scan_status_dot.setStyleSheet(
-            "background-color: #64748b; border-radius: 3px; border: none;"
+            "background-color: #64748b; border-radius: 4px; border: none;"
         )
         hdr_row.addWidget(self.scan_status_dot, 0, Qt.AlignmentFlag.AlignVCenter)
 
-        self.scan_status_label = QLabel("Ready")
+        self.scan_status_label = QLabel("Idle")
         self.scan_status_label.setStyleSheet(
-            "color: #94a3b8; font-weight: 600; font-size: 10px; background: transparent;"
+            "color: #94a3b8; font-weight: 600; font-size: 11px; background: transparent;"
         )
         hdr_row.addWidget(self.scan_status_label)
 
         hdr_row.addStretch(1)
 
-        self.progress_meta_label = QLabel("0/0 cases")
+        self.progress_meta_label = QLabel("0 of 0 cases done • 0%")
         self.progress_meta_label.setObjectName("ProgressMeta")
         hdr_row.addWidget(self.progress_meta_label, 0, Qt.AlignmentFlag.AlignVCenter)
+
+        self.expand_log_btn = QPushButton("")
+        self.expand_log_btn.setObjectName("ExpandLogButton")
+        self.expand_log_btn.setIcon(_expand_icon())
+        self.expand_log_btn.setIconSize(QSize(13, 13))
+        self.expand_log_btn.setFixedSize(26, 24)
+        self.expand_log_btn.setToolTip("Expand Scan Log")
+        self.expand_log_btn.setAccessibleName("Expand Developer Log")
+        self.expand_log_btn.setStyleSheet(
+            "QPushButton#ExpandLogButton {"
+            "  background-color: #212936;"
+            "  border: 1px solid #2e3848;"
+            "  border-radius: 4px;"
+            "  padding: 0px;"
+            "}"
+            "QPushButton#ExpandLogButton:hover {"
+            "  background-color: #283242;"
+            "  border-color: #3d4b61;"
+            "}"
+        )
+        self.expand_log_btn.clicked.connect(self._expand_log)
+        hdr_row.addWidget(self.expand_log_btn, 0, Qt.AlignmentFlag.AlignVCenter)
         progress_layout.addLayout(hdr_row)
 
-        # 2. Download progress bar
+        # 2. Download progress bar (kept thin and clean)
         self.progress_bar = QProgressBar()
         self.progress_bar.setRange(0, 100)
         self.progress_bar.setValue(0)
         self.progress_bar.setTextVisible(True)
-        self.progress_bar.setFixedHeight(11)
+        self.progress_bar.setFixedHeight(10)
         progress_layout.addWidget(self.progress_bar)
 
-        # 3. Current download activity (compact)
+        # 3. Compact single-line Current Activity box (matches NY)
         activity_card = QFrame()
         activity_card.setObjectName("CurrentActivityCard")
+        activity_card.setFixedHeight(28)
+        activity_card.setStyleSheet(
+            "QFrame#CurrentActivityCard {"
+            "  background-color: #141a23;"
+            "  border: 1px solid #263040;"
+            "  border-radius: 5px;"
+            "}"
+        )
         activity_layout = QHBoxLayout(activity_card)
-        activity_layout.setContentsMargins(7, 3, 7, 3)
+        activity_layout.setContentsMargins(8, 0, 8, 0)
         activity_layout.setSpacing(0)
 
         self.progress_label = QLabel(
-            "<span style='color:#e2e8f0; font-weight:600;'>Activity:</span> "
-            "<span style='color:#94a3b8;'>Load cases for your selected county, then click Scan &amp; Download.</span>"
+            "<span style='color:#e2e8f0; font-weight:600;'>Current Activity:</span> "
+            "<span style='color:#94a3b8;'>Waiting to start...</span>"
         )
         self.progress_label.setTextFormat(Qt.TextFormat.RichText)
-        self.progress_label.setWordWrap(True)
-        self.progress_label.setStyleSheet(
-            "font-size: 10px; background: transparent; border: none;"
+        self.progress_label.setWordWrap(False)
+        self.progress_label.setFixedHeight(26)
+        self.progress_label.setSizePolicy(
+            QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Fixed
         )
-        activity_layout.addWidget(self.progress_label)
+        self.progress_label.setStyleSheet(
+            "font-size: 11px; background: transparent; border: none;"
+        )
+        activity_layout.addWidget(self.progress_label, 1)
         progress_layout.addWidget(activity_card)
 
-        # 4. Ohio download counters (compact)
+        # 4. Bottom 4 metric pills row (matches NY style)
         pills_row = QHBoxLayout()
-        pills_row.setContentsMargins(0, 0, 0, 0)
-        pills_row.setSpacing(5)
+        pills_row.setContentsMargins(0, 2, 0, 0)
+        pills_row.setSpacing(6)
 
         pill_specs = (
             ("pill_downloaded", "0 BPM",
@@ -577,12 +684,12 @@ class Oh2ndCollectPanel(QWidget):
         for attr, text, tip, bg, border, fg, weight in pill_specs:
             pill_lbl = QLabel(text)
             pill_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-            pill_lbl.setFixedHeight(21)
+            pill_lbl.setFixedHeight(28)
             pill_lbl.setToolTip(tip)
             pill_lbl.setStyleSheet(
                 f"background-color: {bg}; border: 1px solid {border}; "
-                f"border-radius: 4px; color: {fg}; font-weight: {weight}; "
-                "font-size: 10px; padding: 0px 4px;"
+                f"border-radius: 5px; color: {fg}; font-weight: {weight}; "
+                "font-size: 11px; padding: 0px 8px;"
             )
             setattr(self, attr, pill_lbl)
             pills_row.addWidget(pill_lbl, 1)
@@ -591,10 +698,23 @@ class Oh2ndCollectPanel(QWidget):
         self._update_bpm_tooltip()
 
         progress_layout.addLayout(pills_row)
-        left_layout.addWidget(progress_card)
+
+        # Hidden backing QPlainTextEdit keeps full developer log (matches NY)
+        self.scan_log = QPlainTextEdit()
+        self.scan_log.setObjectName("ScanLog")
+        self.scan_log.setReadOnly(True)
+        self.scan_log.setFont(mono_font(9))
+        self.scan_log.setMaximumBlockCount(2000)
+        self.scan_log.setVisible(False)
+        progress_layout.addWidget(self.scan_log)
+
+        left_layout.addWidget(self.log_card, 0)
 
         self.docket_table = self._build_table(
             ["#", "County", "Case No.", "Case Caption", "Posted"]
+        )
+        self.docket_table.setSelectionMode(
+            QAbstractItemView.SelectionMode.MultiSelection
         )
         self.docket_table.setColumnWidth(0, 52)
         left_layout.addWidget(self.docket_table, 1)
@@ -623,6 +743,14 @@ class Oh2ndCollectPanel(QWidget):
         self.open_folder_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.open_folder_btn.clicked.connect(self.open_output_folder)
 
+        self.rescan_selected_btn = QPushButton("Re-scan Selected")
+        self.rescan_selected_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.rescan_selected_btn.setEnabled(False)
+        self.rescan_selected_btn.setToolTip(
+            "Re-run BPM download for the selected row(s) in Collected Court Records"
+        )
+        self.rescan_selected_btn.clicked.connect(self._rescan_selected)
+
         self.export_excel_btn = QPushButton("Export to Excel")
         self.export_excel_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.export_excel_btn.clicked.connect(self._export_to_excel)
@@ -631,12 +759,20 @@ class Oh2ndCollectPanel(QWidget):
         self.copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.copy_btn.clicked.connect(self._copy_case_no)
 
-        for b in (self.open_folder_btn, self.export_excel_btn, self.copy_btn):
+        for b in (
+            self.open_folder_btn,
+            self.rescan_selected_btn,
+            self.export_excel_btn,
+            self.copy_btn,
+        ):
             toolbar.addWidget(b)
         right_layout.addLayout(toolbar)
 
         self.matched_table = self._build_table(
             ["#", "County", "Case No.", "Case Caption", "Filed Date", "Docs No."]
+        )
+        self.matched_table.setSelectionMode(
+            QAbstractItemView.SelectionMode.MultiSelection
         )
         self.matched_table.setColumnWidth(0, 52)
         self.matched_table.itemSelectionChanged.connect(self._on_select)
@@ -653,6 +789,27 @@ class Oh2ndCollectPanel(QWidget):
         self.splitter.setSizes([430, 670])
         root.addWidget(self.splitter)
 
+    def _expand_log(self) -> None:
+        if self._expanded_log_dialog is None:
+            self._expanded_log_dialog = _ExpandedLogDialog(
+                self.scan_log.toPlainText(), self
+            )
+        else:
+            self._expanded_log_dialog.set_log_text(self.scan_log.toPlainText())
+        self._expanded_log_dialog.open()
+
+    def _set_activity_text(self, activity: str) -> None:
+        # Collapse any newlines/extra whitespace so the label is always 1 line
+        one_line = " ".join(str(activity or "").split())
+        # Keep the full message available on hover
+        self.progress_label.setToolTip(one_line)
+        # Truncate cleanly so it fits inside the single-line bar
+        display = one_line[:95] + "…" if len(one_line) > 98 else one_line
+        self.progress_label.setText(
+            "<span style='color:#e2e8f0; font-weight:600;'>Current Activity:</span> "
+            f"<span style='color:#cbd5e1;'>{display}</span>"
+        )
+
     def _set_progress_state(
         self,
         status: str,
@@ -663,16 +820,13 @@ class Oh2ndCollectPanel(QWidget):
         meta: str | None = None,
     ) -> None:
         self.scan_status_dot.setStyleSheet(
-            f"background-color: {dot_color}; border-radius: 3px; border: none;"
+            f"background-color: {dot_color}; border-radius: 4px; border: none;"
         )
         self.scan_status_label.setText(status)
         self.scan_status_label.setStyleSheet(
-            f"color: {text_color}; font-weight: 600; font-size: 10px; background: transparent;"
+            f"color: {text_color}; font-weight: 600; font-size: 11px; background: transparent;"
         )
-        self.progress_label.setText(
-            "<span style='color:#e2e8f0; font-weight:600;'>Activity:</span> "
-            f"<span style='color:{text_color};'>{activity}</span>"
-        )
+        self._set_activity_text(activity)
         if meta is not None:
             self.progress_meta_label.setText(meta)
 
@@ -855,6 +1009,79 @@ class Oh2ndCollectPanel(QWidget):
         self._worker.case_result.connect(self._on_case_result_from_ohio)
         self._worker.start()
 
+    def _start_download(
+        self, cases: list[dict[str, str]], activity_label: str = "Scan & Download"
+    ) -> None:
+        """Start the Oh2ndWorker download run for the given list of cases.
+
+        ``activity_label`` names the run in Current Activity / the log
+        ("Scan & Download" for the full sweep, "Re-scan" for a subset).
+        All progress counters reset here, so a re-scan strictly tracks the
+        re-scanned subset.
+        """
+        self._busy = True
+        self._set_busy(True)
+        self._start_elapsed()
+
+        counties = sorted({str(c.get("county") or "").strip() for c in cases if c.get("county")})
+        if len(counties) == 1:
+            self._active_county_label = counties[0]
+        elif len(counties) > 1:
+            self._active_county_label = f"{len(counties)} Counties"
+        else:
+            self._active_county_label = self.county.currentText().strip() or "Ohio"
+
+        self._dl_total = len(cases)
+        self._dl_active = True
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.pill_downloaded.setText("0 BPM")
+        self.pill_no_match.setText("0 No Match")
+        self.pill_failed.setText("0 Failed")
+
+        # Initialize running per-case counts for live updates.
+        self._downloaded_count = 0
+        self._no_match_count = 0
+        self._failed_count = 0
+        self._dl_processed = 0
+        self._dl_doc_types = {}
+        self._dl_briefs = 0
+        self._dl_pleadings = 0
+        self._dl_motions = 0
+        self._update_bpm_tooltip()
+
+        county_name = str(cases[0].get("county") or self._active_county_label).strip()
+        output_dir = str(ohio_dir())
+
+        self.append_log(
+            f"{activity_label} started for {len(cases)} {self._active_county_label} case(s).",
+            "PROCESSING",
+        )
+        self._set_progress_state(
+            f"{activity_label}…",
+            f"Opening Google Chrome for {len(cases)} {self._active_county_label} case(s). Solve any CAPTCHA if prompted.",
+            dot_color="#10b981",
+            text_color="#34d399",
+            meta=f"0 of {len(cases)} cases done • 0%",
+        )
+
+        self._worker = Oh2ndWorker(
+            mode="download",
+            cases=cases,
+            output_dir=output_dir,
+            county=county_name,
+            year=self._selected_year,
+            headless=False,
+            on_case_result=lambda result: self._worker.case_result.emit(result),
+        )
+        self._worker.progress_updated.connect(self._on_download_progress)
+        self._worker.case_result.connect(self._on_case_result_from_ohio)
+        self._worker.finished_result.connect(self._on_download_done)
+        self._worker.failed.connect(self._on_failed)
+        self._worker.finished.connect(self._on_download_worker_exited)
+        self._worker.log_message.connect(self._on_download_activity)
+        self._worker.start()
+
     def _scan_and_download(self) -> None:
         """Download BPM (Briefs, Pleadings, Motions) for rows in the docket table."""
         if self._busy:
@@ -885,125 +1112,141 @@ class Oh2ndCollectPanel(QWidget):
                 "Load cases for your selected county first, then click Scan & Download.",
                 dot_color="#f59e0b",
                 text_color="#fbbf24",
-                meta="0/0 cases",
+                meta="0 of 0 cases done • 0%",
             )
             return
 
-        self._busy = True
-        self._set_busy(True)
-        self._start_elapsed()
+        self._start_download(cases)
 
-        counties = sorted({str(c.get("county") or "").strip() for c in cases if c.get("county")})
-        if len(counties) == 1:
-            self._active_county_label = counties[0]
-        elif len(counties) > 1:
-            self._active_county_label = f"{len(counties)} Counties"
-        else:
-            self._active_county_label = self.county.currentText().strip() or "Ohio"
+    def _selected_row_dicts(self) -> list[dict[str, str]]:
+        """Return the underlying row dict for each selected matched_table row.
 
-        self._dl_total = len(cases)
-        self._dl_active = True
-        self.progress_bar.setRange(0, 100)
-        self.progress_bar.setValue(0)
-        self.pill_downloaded.setText("0 BPM")
-        self.pill_no_match.setText("0 No Match")
-        self.pill_failed.setText("0 Failed")
+        Prefers the row dict stored on the table item via UserRole (set by
+        ``_populate``) so the mapping never drifts after sorting, filtering,
+        or live inserts; falls back to ``self._filtered_rows[row]``.
+        """
+        sel_model = self.matched_table.selectionModel()
+        if sel_model is None:
+            return []
+        selected_rows = sorted({idx.row() for idx in sel_model.selectedRows()})
+        dicts: list[dict[str, str]] = []
+        for row in selected_rows:
+            item = self.matched_table.item(row, 2)
+            stored = item.data(Qt.ItemDataRole.UserRole) if item is not None else None
+            if isinstance(stored, dict):
+                dicts.append(stored)
+            elif 0 <= row < len(self._filtered_rows):
+                dicts.append(self._filtered_rows[row])
+        return dicts
 
-        # Initialize running per-case counts for live updates.
-        self._downloaded_count = 0  # total BPM docs downloaded across all cases
-        self._no_match_count = 0     # cases with 0 docs and no error
-        self._failed_count = 0       # cases that errored
-        self._dl_processed = 0       # cases finished (all statuses)
-        # Reset the type breakdown and refresh the BPM pill tooltip.
-        self._dl_doc_types = {}
-        self._dl_briefs = 0
-        self._dl_pleadings = 0
-        self._dl_motions = 0
-        self._update_bpm_tooltip()
+    def _rescan_selected(self) -> None:
+        """Re-download BPM for the row(s) currently selected in Collected Court Records."""
+        if self._busy:
+            return
 
-        county_name = str(cases[0].get("county") or self._active_county_label).strip()
-        output_dir = str(ohio_dir())
-
-        self._set_progress_state(
-            "Downloading…",
-            f"Opening Google Chrome for {len(cases)} {self._active_county_label} case(s). Solve any CAPTCHA if prompted.",
-            dot_color="#10b981",
-            text_color="#34d399",
-            meta=f"{self._active_county_label} • 0/{len(cases)} cases",
-        )
-
-        self._worker = Oh2ndWorker(
-            mode="download",
-            cases=cases,
-            output_dir=output_dir,
-            county=county_name,
-            year=self._selected_year,
-            headless=False,
-            on_case_result=lambda result: self._worker.case_result.emit(result),
-        )
-        self._worker.progress_updated.connect(self._on_download_progress)
-        self._worker.case_result.connect(self._on_case_result_from_ohio)
-        self._worker.finished_result.connect(self._on_download_done)
-        self._worker.failed.connect(self._on_failed)
-        # QThread.finished fires on EVERY exit path (complete, stop, error) —
-        # use it to finalize partial counts when the run ended without
-        # finished_result (e.g. user pressed Stop).
-        self._worker.finished.connect(self._on_download_worker_exited)
-        self._worker.log_message.connect(self._on_download_activity)
-        if self.on_status is not None:
-            self._worker.log_message.connect(
-                lambda msg, _status="INFO": self.on_status(msg)
+        selected = self._selected_row_dicts()
+        if not selected:
+            self.hint.setText("Select one or more cases in the table to re-scan.")
+            QMessageBox.information(
+                self,
+                "No Selection",
+                "Select one or more rows in Collected Court Records first.",
             )
-        self._worker.start()
+            return
 
-    def _on_download_activity(self, msg: str, _status: str = "INFO") -> None:
-        """Show the current case/action in the compact Activity line."""
+        cases: list[dict[str, str]] = []
+        seen_keys: set[str] = set()
+        skipped: list[str] = []
+        for r in selected:
+            county = str(r.get("county", "")).strip()
+            case_no = str(r.get("case_no", "")).strip()
+            if not case_no:
+                continue
+            key = _normalize_docket_key(case_no)
+            if key in seen_keys:
+                continue  # duplicate selection of the same docket
+            seen_keys.add(key)
+            if "montgomery" not in county.lower():
+                skipped.append(f"{case_no} ({county or 'unknown county'})")
+                continue
+            cases.append(
+                {
+                    "county": county,
+                    "case_no": case_no,
+                    "case_caption": str(r.get("case_caption", "")).strip(),
+                    "case_format": _format_case_number(case_no, county),
+                }
+            )
+
+        if skipped:
+            self.append_log(
+                f"Re-scan skipped {len(skipped)} non-Montgomery case(s): "
+                + ", ".join(skipped),
+                "WARNING",
+            )
+
+        if not cases:
+            detail = (
+                f"Skipped {len(skipped)} non-Montgomery case(s) — nothing left to re-scan."
+                if skipped
+                else "Selected row(s) have no valid case number."
+            )
+            self.hint.setText(detail)
+            self._set_progress_state(
+                "No Montgomery Cases Selected",
+                detail,
+                dot_color="#f59e0b",
+                text_color="#fbbf24",
+            )
+            self._update_rescan_selected_btn()
+            return
+
+        self.hint.setText(
+            f"Re-scanning {len(cases)} selected case(s)..."
+            + (f" Skipped {len(skipped)} non-Montgomery case(s)." if skipped else "")
+        )
+        self._start_download(
+            cases, activity_label=f"Re-scanning {len(cases)} selected case(s)"
+        )
+
+    def _on_download_activity(self, msg: str, status: str = "INFO") -> None:
+        """Show the current case/action in Current Activity and mirror to Developer Scan Log."""
         if not self._dl_active:
             return
         text = str(msg or "").strip()
         if not text:
             return
-        # Keep it concise so it fits the compact activity box.
-        if len(text) > 110:
-            text = text[:107] + "…"
-        self.progress_label.setText(
-            "<span style='color:#e2e8f0; font-weight:600;'>Activity:</span> "
-            f"<span style='color:#34d399;'>{text}</span>"
-        )
+        self.append_log(text, status)
+        self._set_activity_text(text)
 
     def _on_download_worker_exited(self) -> None:
-        """Finalize the progress card when the download worker thread exits.
-
-        Handles the Stop path: when the user stops the run, the worker exits
-        WITHOUT emitting finished_result, so this preserves the accurate
-        partial counts (BPM / No Match / Failed, elapsed, done/total) instead
-        of jumping to 100% / Complete.
-        """
+        """Finalize the progress card when the download worker thread exits."""
         if not self._dl_active:
-            return  # already finalized by _on_download_done / _on_failed
+            return
         self._dl_active = False
         self._busy = False
         self._set_busy(False)
         self._stop_elapsed()
         label = getattr(self, "_active_county_label", "") or self.county.currentText().strip() or "Ohio"
         total_cases = getattr(self, "_dl_total", 0)
+        pct = int(round((self._dl_processed / total_cases) * 100)) if total_cases else 0
+        self.append_log(
+            f"Stopped {label} collection — {self._dl_processed}/{total_cases} cases processed.",
+            "WARNING",
+        )
         self._set_progress_state(
-            "Stopped",
+            f"Stopped ({pct}%)" if total_cases else "Stopped",
             f"Stopped {label} collection — partial results preserved.",
             dot_color="#f59e0b",
             text_color="#fbbf24",
             meta=(
-                f"{label} • {self._dl_processed}/{total_cases} cases"
+                f"{self._dl_processed} of {total_cases} cases done • {pct}%"
                 if total_cases
                 else None
             ),
         )
 
     def _on_download_progress(self, value: int, total: int) -> None:
-        # The worker emits (percentage 0–100, 100) from _on_progress; the
-        # accurate per-case counts are tracked in _on_case_result_from_ohio.
-        # This handler only drives the progress bar — the meta label is kept
-        # in sync there so there is no rounding drift between the two.
         if not self._dl_active:
             return
         pct = max(0, min(100, int(value)))
@@ -1025,15 +1268,17 @@ class Oh2ndCollectPanel(QWidget):
         self.pill_no_match.setText(f"{n_nm} No Match")
         self.pill_failed.setText(f"{n_fail} Failed")
         self._dl_active = False
-        self._set_progress_state(
-            "Complete",
+        self.append_log(
             f"Finished {label} BPM collection — {n_dl} BPM saved, {n_nm} no match, {n_fail} failed.",
+            "SUCCESS",
+        )
+        self._set_progress_state(
+            "Completed (100%)",
+            f"Done. {total} case(s) checked — {n_dl} BPM saved, {n_nm} no match, {n_fail} failed.",
             dot_color="#10b981",
             text_color="#34d399",
-            meta=f"{label} • {total}/{total} cases",
+            meta=f"{total} of {total} cases done • 100%",
         )
-        # Refresh the breakdown tooltip with final counts BEFORE resetting
-        # live counters so a new run starts cleanly.
         self._update_bpm_tooltip()
         self._downloaded_count = 0
         self._no_match_count = 0
@@ -1043,11 +1288,9 @@ class Oh2ndCollectPanel(QWidget):
 
     def _stop(self) -> None:
         if self._worker is not None and self._worker.isRunning():
-            # Keep _dl_active True so late case_result signals from the case
-            # in flight are still counted; _on_download_worker_exited
-            # finalizes with accurate partial counts when the thread exits.
             self._worker.requestInterruption()
             self._worker.request_stop()
+            self.append_log("Stop requested — finishing current Ohio case…", "PROCESSING")
             self._set_progress_state(
                 "Stopping…",
                 "Stopping after the current Ohio case finishes…",
@@ -1067,11 +1310,11 @@ class Oh2ndCollectPanel(QWidget):
 
         county = self.county.currentText().strip() or "Selected County"
         self._set_progress_state(
-            "Ready",
+            "Idle",
             f"Loaded {len(loaded_rows)} case(s) for {county} ({self._selected_year}). Click Scan & Download to collect BPM.",
             dot_color="#10b981",
             text_color="#34d399",
-            meta=f"{county} • 0/{len(loaded_rows)} cases",
+            meta=f"0 of {len(loaded_rows)} cases done • 0%",
         )
 
     def _append_matched_row(self, row_dict: dict[str, str]) -> None:
@@ -1096,7 +1339,38 @@ class Oh2ndCollectPanel(QWidget):
                 or q in r.get("county", "").lower()
                 or q in r.get("posted_date", "").lower()
             ]
+        self._populate_matched_table()
+
+    def _populate_matched_table(self) -> None:
+        """Rebuild ``matched_table`` from ``_filtered_rows``, preserving the
+        user's row selection (matched by normalized docket) across the rebuild.
+
+        ``_populate`` clears the table (and its selection); re-applying the
+        prior selection keeps Re-scan Selected targets and scrolling coherent
+        when rows update in place during a run.
+        """
+        sel_model = self.matched_table.selectionModel()
+        selected_dockets: set[str] = set()
+        if sel_model is not None:
+            for idx in sel_model.selectedRows():
+                item = self.matched_table.item(idx.row(), 2)
+                if item is None:
+                    continue
+                # Prefer the RAW case_no from the stored row dict: the cell
+                # text is the county-formatted variant (e.g. "CA19264") and
+                # would not compare equal to the raw docket in _rows.
+                stored = item.data(Qt.ItemDataRole.UserRole)
+                if isinstance(stored, dict) and str(stored.get("case_no", "")).strip():
+                    selected_dockets.add(_normalize_docket_key(stored["case_no"]))
+                else:
+                    selected_dockets.add(_normalize_docket_key(item.text()))
+
         self._populate(self.matched_table, self._filtered_rows)
+
+        if selected_dockets:
+            for row, r in enumerate(self._filtered_rows):
+                if _normalize_docket_key(r.get("case_no", "")) in selected_dockets:
+                    self.matched_table.selectRow(row)
 
     def _populate_docket_preview(self, rows: list[dict[str, str]]) -> None:
         self.docket_table.setRowCount(0)
@@ -1130,15 +1404,30 @@ class Oh2ndCollectPanel(QWidget):
             docs_item = QTableWidgetItem(docs_count)
             docs_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
 
+            case_item = QTableWidgetItem(search_case_no)
+            # Store the underlying row dict so row->case mapping survives
+            # sorting / filtering / live inserts (read back via UserRole).
+            case_item.setData(Qt.ItemDataRole.UserRole, r)
+
             table.setItem(row, 0, num_item)
             table.setItem(row, 1, QTableWidgetItem(county))
-            table.setItem(row, 2, QTableWidgetItem(search_case_no))
+            table.setItem(row, 2, case_item)
             table.setItem(row, 3, QTableWidgetItem(r.get("case_caption", "")))
             table.setItem(row, 4, QTableWidgetItem(r.get("posted_date", "")))
             table.setItem(row, 5, docs_item)
 
+        if table is self.matched_table:
+            self._update_rescan_selected_btn()
+
     def _on_select(self) -> None:
-        row = self.matched_table.currentRow()
+        self._update_rescan_selected_btn()
+        selected_rows = sorted(
+            {idx.row() for idx in self.matched_table.selectionModel().selectedRows()}
+        )
+        if not selected_rows:
+            self.hint.setText("Select a case to view full caption and opinion PDF URL.")
+            return
+        row = selected_rows[-1]
         if row < 0 or row >= len(self._filtered_rows):
             return
         r = self._filtered_rows[row]
@@ -1278,33 +1567,48 @@ class Oh2ndCollectPanel(QWidget):
         QTimer.singleShot(1200, self._reset_load_button)
         self.progress_bar.setRange(0, 100)
         if not was_download:
-            # Only reset the bar to 0 outside a download run — during a
-            # download, keep the bar where it was and preserve the counts of
-            # any cases completed before the failure.
             self.progress_bar.setValue(0)
-        label = getattr(self, "_active_county_label", "") or self.county.currentText().strip() or "Ohio"
         total_cases = getattr(self, "_dl_total", 0)
+        pct = int(round((self._dl_processed / total_cases) * 100)) if total_cases else 0
+        self.append_log(f"ERROR: {msg}", "ERROR")
         self._set_progress_state(
             "Error",
             msg,
             dot_color="#ef4444",
             text_color="#f87171",
             meta=(
-                f"{label} • {self._dl_processed}/{total_cases} cases (stopped on error)"
+                f"{self._dl_processed} of {total_cases} cases done • {pct}%"
                 if was_download and total_cases
                 else "Action failed"
             ),
         )
-        if self.on_status is not None:
-            self.on_status(msg)
         self._connect_state = "failed"
         if self.on_state_changed is not None:
             self.on_state_changed()
 
+    def _has_rescan_selected_targets(self) -> bool:
+        if self.matched_table.rowCount() <= 0 or not self._filtered_rows:
+            return False
+        sel_model = self.matched_table.selectionModel()
+        if sel_model is None:
+            return False
+        return any(
+            0 <= idx.row() < len(self._filtered_rows)
+            for idx in sel_model.selectedRows()
+        )
+
+    def _update_rescan_selected_btn(self) -> None:
+        if not hasattr(self, "rescan_selected_btn"):
+            return
+        self.rescan_selected_btn.setEnabled(
+            not self._busy and self._has_rescan_selected_targets()
+        )
+
     def _set_busy(self, busy: bool) -> None:
+        self._busy = busy
         self.scan_btn.setEnabled(not busy)
-        self.rescan_btn.setEnabled(not busy)
         self.stop_btn.setEnabled(busy)
+        self._update_rescan_selected_btn()
 
     def is_busy(self) -> bool:
         return self._busy
@@ -1321,15 +1625,95 @@ class Oh2ndCollectPanel(QWidget):
     def update_config(self, new_config: dict[str, Any]) -> None:
         self.config = new_config
 
-    def clear_connection(self) -> None:
-        pass
-
-    def disconnect(self) -> None:
+    def _stop_worker_now(self) -> None:
+        """Stop any running worker safely (interrupt + cooperative stop + wait)."""
         if self._worker is not None and self._worker.isRunning():
             self._worker.requestInterruption()
-            self._worker.wait(2000)
+            self._worker.request_stop()
+            self._worker.wait(3000)
+
+    def clear_connection(self) -> None:
+        """Full panel reset for "Clear & Reset All → Reset browser profile
+        and connection".
+
+        Stops any running worker, clears connection/filters/progress state,
+        and returns the panel to a clean Idle ready for a fresh Connect.
+        Collected table rows and downloaded files are NOT touched — those
+        have their own checkboxes in the dialog.
+        """
+        # 1. Stop any running worker (filters, cases, or download run).
+        self._stop_worker_now()
+
+        # 2. Reset run / connection state.
+        self._dl_active = False
+        self._busy = False
+        self._set_busy(False)
+        self._stop_elapsed()
         self._connect_state = "idle"
-        if self.is_active_panel() and self.on_state_changed is not None:
+        self._selected_year = ""
+
+        # 3. Reset the Load button spinner.
+        if self._load_spinner_timer.isActive():
+            self._load_spinner_timer.stop()
+        self._load_spinner_start_time = None
+        self._reset_load_button()
+
+        # 4. Clear filter combos (signals blocked so nothing re-triggers).
+        for combo in (self.source, self.year, self.county):
+            combo.blockSignals(True)
+            combo.clear()
+            combo.setCurrentIndex(-1)
+            combo.blockSignals(False)
+
+        # 5. Reset progress bar, pills, internal counters, BPM tooltip.
+        self.progress_bar.setRange(0, 100)
+        self.progress_bar.setValue(0)
+        self.pill_downloaded.setText("0 BPM")
+        self.pill_no_match.setText("0 No Match")
+        self.pill_failed.setText("0 Failed")
+        self.pill_elapsed.setText("0m 0s")
+        self._downloaded_count = 0
+        self._no_match_count = 0
+        self._failed_count = 0
+        self._dl_processed = 0
+        self._dl_total = 0
+        self._dl_doc_types = {}
+        self._dl_briefs = 0
+        self._dl_pleadings = 0
+        self._dl_motions = 0
+        self._update_bpm_tooltip()
+
+        # 6. Idle status + developer log.
+        self._set_progress_state(
+            "Idle",
+            "Connection and profile cleared. Click Connect to reload filters.",
+            dot_color="#64748b",
+            text_color="#94a3b8",
+        )
+        self.append_log(
+            "Browser profile and connection cleared — panel reset to Idle.",
+            "INFO",
+        )
+
+        if self.on_state_changed is not None:
+            self.on_state_changed()
+
+    def disconnect(self) -> None:
+        """Lightweight detach (court switch, reset loop).
+
+        Stops any running worker and guarantees ``_connect_state`` never
+        stays stuck on "connected"/"connecting". Filters and collected rows
+        are preserved — the full wipe lives in ``clear_connection()``, which
+        "Clear & Reset All" calls right after this.
+        """
+        self._stop_worker_now()
+        self._dl_active = False
+        self._busy = False
+        self._set_busy(False)
+        self._stop_elapsed()
+        if self._connect_state in ("connected", "connecting"):
+            self._connect_state = "idle"
+        if self.on_state_changed is not None:
             self.on_state_changed()
 
     def close_month_browser(self) -> bool:
@@ -1462,6 +1846,15 @@ class Oh2ndCollectPanel(QWidget):
         self.hint.setText(f"Exported {ws.max_row - 1} cases to {Path(file_path).name}")
 
     def append_log(self, text: str, status: str = "INFO") -> None:
+        """Append to the backing QPlainTextEdit and live modal dialog (matches NY)."""
+        spacer = "" if self.scan_log.document().isEmpty() else "\n"
+        self.scan_log.appendPlainText(
+            f"{spacer}[{status.upper()}]\n{text}\n{self.LOG_SEPARATOR}"
+        )
+        sb = self.scan_log.verticalScrollBar()
+        sb.setValue(sb.maximum())
+        if self._expanded_log_dialog is not None and self._expanded_log_dialog.isVisible():
+            self._expanded_log_dialog.set_log_text(self.scan_log.toPlainText())
         if self.on_status is not None:
             try:
                 self.on_status(text)
@@ -1503,31 +1896,7 @@ class Oh2ndCollectPanel(QWidget):
 
     @staticmethod
     def _classify_bpm_doc(filename: str) -> str:
-        """Classify a downloaded PDF filename into Briefs / Pleadings / Motions.
-
-        Ohio downloads are named ``OHCoa_{case}_{DocLabel}.pdf`` where the
-        label comes from TARGET_DOCUMENTS in montgomery_download.py. We
-        isolate the doc label (the part after the case number), then match
-        case-insensitively, most specific family first:
-
-        - Briefs:     label contains "brief" (AppellantBrief,
-                      AppelleeReplyBrief, AmicusBrief, AndersBrief,
-                      LetterBrief, SupplementalBrief, ...).
-        - Pleadings:  label contains "petition" or "pleading"
-                      (PetitionForRehearing, PetitionForReview,
-                      PetitionForWritOfCertiorari, ...).
-        - Motions:    label contains "motion", "application", "memorandum",
-                      or starts with "response" (MotionForRehearing,
-                      MotionForReconsideration, MotionForReview,
-                      MemorandumInResponse, MemorandumInSupportOfJurisdiction,
-                      ApplicationForWritOfCertiorari, ...).
-
-        Genuinely unknown labels default to "Briefs" (BPM's primary
-        category) so the breakdown total always matches the pill count.
-        """
         stem = str(filename or "").strip()
-        # Strip extension and any path; isolate the doc label after the case
-        # number: OHCoa_{case}_{Label}.pdf  ->  Label
         name = stem.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
         if name.lower().endswith(".pdf"):
             name = name[:-4]
@@ -1545,12 +1914,9 @@ class Oh2ndCollectPanel(QWidget):
             or low.startswith("response")
         ):
             return "Motions"
-        # Unknown label: fall back to Briefs (BPM's primary category) so
-        # nothing is silently dropped from the breakdown.
         return "Briefs"
 
     def _update_bpm_tooltip(self) -> None:
-        """Live breakdown of downloaded PDFs by document type on the BPM pill."""
         self.pill_downloaded.setToolTip(
             f"{self._dl_briefs} Briefs   "
             f"{self._dl_pleadings} Pleadings   "
@@ -1558,7 +1924,6 @@ class Oh2ndCollectPanel(QWidget):
         )
 
     def _recount_bpm_breakdown(self) -> None:
-        """Recompute _dl_briefs/_dl_pleadings/_dl_motions from _dl_doc_types."""
         self._dl_briefs = sum(b for b, _p, _m in self._dl_doc_types.values())
         self._dl_pleadings = sum(p for _b, p, _m in self._dl_doc_types.values())
         self._dl_motions = sum(m for _b, _p, m in self._dl_doc_types.values())
@@ -1570,19 +1935,14 @@ class Oh2ndCollectPanel(QWidget):
         case_name = str(result.get("case_name", "") or "").strip()
         file_date = str(result.get("file_date", "") or "").strip()
         downloaded_docs = list(result.get("downloaded_docs") or [])
-        docs_count = str(len(downloaded_docs))
         status = str(result.get("status", "") or "").strip()
-        search_case_no = docket
+        search_case_no = _format_case_number(docket, county)
 
-        # --- Live per-case count updates (download mode only) ---
         if self._dl_active:
             docs_n = len(downloaded_docs)
-            self._dl_processed += 1  # every case_result = one case processed
+            self._dl_processed += 1
             if status == "downloaded" and docs_n > 0:
-                self._downloaded_count += docs_n  # total BPM documents across cases
-                # Track the type breakdown per docket — replacing (not adding
-                # to) any previous entry for this docket prevents
-                # double-counting when a case_result is re-emitted.
+                self._downloaded_count += docs_n
                 breakdown = {"Briefs": 0, "Pleadings": 0, "Motions": 0}
                 for doc_name in downloaded_docs:
                     category = self._classify_bpm_doc(str(doc_name))
@@ -1598,21 +1958,18 @@ class Oh2ndCollectPanel(QWidget):
             else:
                 self._no_match_count += 1
 
-            # Update pills immediately after every case
             self.pill_downloaded.setText(f"{self._downloaded_count} BPM")
             self.pill_no_match.setText(f"{self._no_match_count} No Match")
             self.pill_failed.setText(f"{self._failed_count} Failed")
 
-            # Update meta label with accurate processed/total
             total_cases = getattr(self, "_dl_total", 0)
-            label = getattr(self, "_active_county_label", "") or self.county.currentText().strip() or "Ohio"
+            pct = int(round((self._dl_processed / total_cases) * 100)) if total_cases else 0
             self.progress_meta_label.setText(
-                f"{label} • {self._dl_processed}/{total_cases} cases"
+                f"{self._dl_processed} of {total_cases} cases done • {pct}%"
                 if total_cases
-                else f"{label} • {self._dl_processed} cases"
+                else f"{self._dl_processed} cases done"
             )
 
-        # --- Matched-table row update (existing logic) ---
         row_dict = {
             "county": county,
             "case_no": docket,
@@ -1622,42 +1979,26 @@ class Oh2ndCollectPanel(QWidget):
             "date_collected": datetime.now().strftime("%Y-%m-%d"),
             "search_case_no": search_case_no,
         }
+        # Update the collected-row for this docket in place (never append a
+        # duplicate); docket identity is compared normalized so formatting
+        # differences (e.g. "CA123" vs "2002 CA 123") still match.
+        docket_key = _normalize_docket_key(docket)
         updated_existing = False
-        for i, existing in enumerate(self._rows):
-            if existing.get("case_no") == docket and docket:
-                self._rows[i] = row_dict
-                updated_existing = True
-                break
+        if docket_key:
+            for i, existing in enumerate(self._rows):
+                if _normalize_docket_key(existing.get("case_no", "")) == docket_key:
+                    self._rows[i] = row_dict
+                    updated_existing = True
+                    break
         if not updated_existing:
             self._rows.append(row_dict)
 
-        existing_row = None
-        for r in range(self.matched_table.rowCount()):
-            item = self.matched_table.item(r, 2)
-            if item and item.text() == docket and docket:
-                existing_row = r
-                break
-
-        if existing_row is not None:
-            row = existing_row
-        else:
-            row = self.matched_table.rowCount()
-            self.matched_table.insertRow(row)
-
-        num_item = QTableWidgetItem(str(row + 1))
-        num_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        docs_item = QTableWidgetItem(docs_count)
-        docs_item.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        self.matched_table.setItem(row, 0, num_item)
-        self.matched_table.setItem(row, 1, QTableWidgetItem(county))
-        self.matched_table.setItem(row, 2, QTableWidgetItem(docket))
-        self.matched_table.setItem(row, 3, QTableWidgetItem(case_name))
-        self.matched_table.setItem(row, 4, QTableWidgetItem(file_date))
-        self.matched_table.setItem(row, 5, docs_item)
-
         self._mark_docket_row_done(docket, len(downloaded_docs))
 
-        self._filtered_rows = list(self._rows)
+        # Rebuild the table honoring the ACTIVE search filter (not
+        # list(self._rows)), so an in-progress search is never wiped and the
+        # row count always matches _filtered_rows; selection is preserved by
+        # docket so Re-scan Selected targets stay coherent mid-run.
+        self._apply_search(self.search_box.text())
         self.matched_table.viewport().update()
+        self._update_rescan_selected_btn()

@@ -44,6 +44,7 @@ survives across cases.
 
 from __future__ import annotations
 
+import random
 import re
 import time
 from pathlib import Path
@@ -333,6 +334,62 @@ def _ohcoa_filename(case_number: str, doc_label: str) -> str:
     case_part = digits.lstrip("0") or digits
     doc = re.sub(r"[^0-9A-Za-z]", "", str(doc_label or ""))
     return f"OHCoa_{case_part}_{doc}.pdf"
+
+
+def _flag_short_brief_pdf(saved_path: Path, log: Callable[[str], None]) -> None:
+    """Post-download sanity check: flag possible clerk-misattached PDFs.
+
+    When a saved file's name label indicates a Brief (contains "brief",
+    case-insensitive) but the PDF has 3 or fewer pages, log a warning —
+    a genuine brief is virtually never that short, so it is usually a
+    clerk uploading the wrong document (e.g. a 2-page Motion for Oral
+    Argument filed under a "Reply Brief" docket row).
+
+    The file is NEVER deleted, renamed, or skipped — it stays saved
+    exactly as-is so nothing is lost; this only surfaces the suspicion.
+    Any read failure (missing pypdf, corrupt/locked/scanned PDF) is
+    swallowed silently so the download loop is never interrupted.
+    """
+    try:
+        name = str(saved_path.name or "")
+        if "brief" not in name.lower():
+            return
+        try:
+            from pypdf import PdfReader
+        except Exception:  # noqa: BLE001 - pypdf not installed: fall back silently
+            return
+        try:
+            reader = PdfReader(str(saved_path))
+            page_count = len(reader.pages)
+        except Exception:  # noqa: BLE001 - corrupt/locked PDF must not kill the run
+            return
+        if page_count <= 3:
+            log(
+                f"⚠ Possible clerk misupload: {name} is only "
+                f"{page_count} page(s)"
+            )
+    except Exception:  # noqa: BLE001 - sanity check must never interrupt the loop
+        pass
+
+
+def _interruptible_sleep(seconds: float, stop: Callable[[], bool] | None) -> bool:
+    """Sleep in small chunks so a Stop click / worker interrupt is honored.
+
+    Returns True when the full delay elapsed, False when ``stop()`` reported
+    a stop request early (the caller should then exit its loop). Never logs —
+    pacing is deliberately silent.
+    """
+    remaining = max(0.0, float(seconds))
+    while remaining > 0:
+        try:
+            if stop is not None and stop():
+                return False
+        except Exception:  # noqa: BLE001 - a broken stop callback must not hang the run
+            pass
+        chunk = min(0.25, remaining)
+        time.sleep(chunk)
+        remaining -= chunk
+    return True
 
 
 def _extract_year_from_file_date(file_date: str) -> str:
@@ -1169,7 +1226,9 @@ def _search_case(
 
     ``reason`` is a short code (``""`` on success) used for the per-case
     ``error`` field and ``[FAIL]`` log line: ``user_gate_not_cleared``,
-    ``search_input_not_found``, ``search_fill_failed``, ``search_timeout``.
+    ``search_input_not_found``, ``search_fill_failed``, ``search_timeout``,
+    ``recaptcha_blocked`` (site answered the search with "reCAPTCHA score
+    too low" — the caller stops the whole run on this code).
 
     Verified live DOM (recon 2026-12-29):
       * input  — ``#gen_case_number`` in the ``#search1`` General Search pane
@@ -1292,7 +1351,8 @@ def _search_case(
     try:
         page.wait_for_selector(
             "#tblSearchResults tr, text=Records Returned, "
-            "text=No Records Found, text=No records were found",
+            "text=No Records Found, text=No records were found, "
+            "text=reCAPTCHA score too low",
             state="attached",
             timeout=45000,
         )
@@ -1301,6 +1361,20 @@ def _search_case(
         on_log("Neither Main Index rows nor a 'No Records Found' message "
                "appeared within 45s")
     page.wait_for_timeout(1000)
+
+    # reCAPTCHA risk block: right after submitting, the site can answer with
+    # "reCAPTCHA score too low" instead of results. Detect it here so the
+    # caller stops the whole run instead of hammering the remaining queued
+    # cases and worsening the score.
+    body_l = ""
+    try:
+        body_l = (page.locator("body").inner_text(timeout=5000) or "").lower()
+    except Exception:  # noqa: BLE001
+        pass
+    if "recaptcha score too low" in body_l:
+        on_log("⚠ Search blocked: 'reCAPTCHA score too low' — "
+               "pro.mcohio.org considers this network/device suspicious.")
+        return False, "recaptcha_blocked"
 
     # Gate 2: after submitting, wait for any CAPTCHA/verification (or a
     # re-shown Disclaimer) to be cleared before reading results.
@@ -2039,6 +2113,11 @@ def download_montgomery_briefs(
     run_last_case = ""
     run_last_label = ""
 
+    # Set when pro.mcohio.org answers a search with "reCAPTCHA score too
+    # low": the run stops immediately (remaining cases are NOT attempted)
+    # and the blocked case is reported as failed with that reason.
+    recaptcha_blocked = False
+
     downloaded: List[Dict[str, str]] = []
     skipped: List[Dict[str, str]] = []
     failed: List[Dict[str, str]] = []
@@ -2086,6 +2165,17 @@ def download_montgomery_briefs(
                 log("Download stopped by user request")
                 break
 
+            # Gentle, randomized pacing BETWEEN case searches (silent and
+            # interruptible, so Stop stays responsive). Placed at the top of
+            # the loop for idx > 0 so every `continue` path still gets the
+            # pause, and the last case never waits on a delay that has no
+            # following search.
+            if idx > 0 and not _interruptible_sleep(
+                random.uniform(3.0, 4.0), stop
+            ):
+                log("Download stopped by user request")
+                break
+
             case_no = str(case.get("case_no", "")).strip()
             case_format = str(case.get("case_format", "")).strip()
             caption = str(case.get("case_caption", "")).strip()
@@ -2105,18 +2195,21 @@ def download_montgomery_briefs(
             last_doc_label = ""
 
             try:
-                # Search query: case_format (e.g. CA30766, no space), fallback
-                # CA{digits}. The numeric part drives the Main Index match.
-                digits = re.sub(r"\D", "", case_format or case_no)
-                search_query = case_format
+                # Search query: split combined case numbers (e.g. "19298 and 19299")
+                # before extracting digits so they never concatenate into "1929819299".
+                raw_target = re.split(
+                    r"[;&,]|\band\b",
+                    case_format or case_no,
+                    flags=re.IGNORECASE,
+                )[0].strip()
+                digits = re.sub(r"\D", "", raw_target)
+                search_query = f"CA{int(digits)}" if digits else ""
                 if not search_query:
-                    if not digits:
-                        status = "skipped"
-                        log(f"Case {case_no or '(no number)'}: invalid case number — skipped")
-                        skipped.append({"case_no": case_no, "reason": "invalid case number"})
-                        progress(idx + 1, total, f"Skipped {case_no} (invalid number)")
-                        continue
-                    search_query = f"CA{int(digits)}"
+                    status = "skipped"
+                    log(f"Case {case_no or '(no number)'}: invalid case number — skipped")
+                    skipped.append({"case_no": case_no, "reason": "invalid case number"})
+                    progress(idx + 1, total, f"Skipped {case_no} (invalid number)")
+                    continue
 
                 # Use plain digits for the filename (strip CA prefix and leading zeros)
                 # so the saved filename matches the real Case No. from supremecourt.ohio.gov/rod/docs/?source=2
@@ -2144,6 +2237,8 @@ def download_montgomery_briefs(
                     ok, reason = _search_case(page, search_query, log, stop)
                     if not ok:
                         fail_reason = reason or "search_timeout"
+                        if reason == "recaptcha_blocked":
+                            recaptcha_blocked = True
                         break
 
                     # Check if the Main Index table actually has zero rows
@@ -2279,6 +2374,18 @@ def download_montgomery_briefs(
                     reason = fail_reason or "unknown"
                     failed.append({"case_no": case_no, "reason": reason})
                     progress(idx + 1, total, f"Failed {search_query} ({reason})")
+                    if recaptcha_blocked:
+                        # Stop the run immediately — continuing would hammer
+                        # the site and worsen the reCAPTCHA score. The
+                        # per-case finally block still emits this case's
+                        # result (status "failed", reason "recaptcha_blocked").
+                        log(
+                            "Stopping the run — pro.mcohio.org returned "
+                            "'reCAPTCHA score too low'. Wait about 20 minutes, "
+                            "disable any VPN, or switch networks, then click "
+                            "Re-scan Selected for the remaining cases."
+                        )
+                        break
                     continue
 
                 # Step 4: target documents with DOWNLOAD buttons.
@@ -2346,6 +2453,9 @@ def download_montgomery_briefs(
                                 "download — refusing to record it"
                             )
                         doc_names.append(saved_name)
+                        # Post-download sanity check: flag possible
+                        # clerk-misattached PDFs (never alters the file).
+                        _flag_short_brief_pdf(current_out / saved_name, log)
                         last_doc_label = doc_label
                         run_last_case = case_num
                         run_last_label = doc_label
@@ -2360,6 +2470,9 @@ def download_montgomery_briefs(
                         saved = _save_from_viewer_page(context, case_page, target, log)
                         if saved:
                             doc_names.append(target.name)
+                            # Post-download sanity check on the viewer-fallback
+                            # save too (never alters the file).
+                            _flag_short_brief_pdf(target, log)
                             last_doc_label = doc_label
                             run_last_case = case_num
                             run_last_label = doc_label
@@ -2419,7 +2532,8 @@ def download_montgomery_briefs(
                     fail_reason = "unknown"
                 result = {
                     "county": county,
-                    "docket": case_format or search_query,
+                    "docket": case_no or case_format or search_query,
+                    "case_search": search_query or case_format,
                     "file_date": file_date,
                     "case_name": caption,
                     # Order-preserving dedupe: the same skipped filename can

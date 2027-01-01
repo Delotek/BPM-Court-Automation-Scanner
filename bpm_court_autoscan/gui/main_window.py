@@ -243,8 +243,8 @@ class ClearResetDialog(QDialog):
             True,
         )
         self.chk_profile = _add_option(
-            "Reset browser data and cookies",
-            "Closes Chrome and clears cookies/site data to fix stuck verification checks.",
+            "Reset browser profile and connection",
+            "Stops active scans, disconnects Connect, closes Chrome, and resets the Playwright profile.",
             False,
         )
         self.chk_downloads = _add_option(
@@ -1067,9 +1067,11 @@ class MainWindow(QMainWindow):
         if panel is not None and hasattr(panel, "connection_state"):
             connection_state = panel.connection_state()
 
-        # Update connect button state based on connection state
+        # Strictly derive ALL header flags from the newly active panel's own
+        # state — the previous court's flags must never bleed over.
         self._connected = (connection_state == "connected")
         self._connecting = (connection_state == "connecting")
+        self._connect_failed = (connection_state == "failed")
         self._set_connect_buttons()
 
         # Update open_sites_btn and workflow_guide_btn
@@ -1199,8 +1201,14 @@ class MainWindow(QMainWindow):
 
         worker = ConnectBrowserWorker(self.config, parent=self)
         self._connect_worker = worker
+        # Capture the NY panel now: the worker only ever runs for NY, and
+        # self.collect_tab may point at the Ohio panel if the user switches
+        # courts mid-connect.
+        ny_panel = self._court_panels.get("ny_ad2")
         worker.log_message.connect(
-            lambda msg: self.collect_tab.append_log(msg, "INFO")
+            lambda msg, panel=ny_panel: (
+                panel.append_log(msg, "INFO") if panel is not None else None
+            )
         )
         worker.months_loaded.connect(self._on_connect_months_loaded)
         worker.state_updated.connect(self.collect_tab._on_state_updated)
@@ -1219,12 +1227,16 @@ class MainWindow(QMainWindow):
         worker.start()
 
     def _on_months_fetched(self, count: int) -> None:
+        # NY CollectTab signal — connection state belongs to the NY panel;
+        # the header only flips when NY is the active court.
+        ny_panel = self._court_panels.get("ny_ad2")
+        if ny_panel is not None and hasattr(ny_panel, "set_connection_state"):
+            ny_panel.set_connection_state("connected" if count > 0 else "failed")
+        if self._get_active_panel() is not ny_panel:
+            return
         self._connecting = False
         self._connected = count > 0
         self._connect_failed = count <= 0
-        # Update NY panel's connection state
-        if hasattr(self.collect_tab, "set_connection_state"):
-            self.collect_tab.set_connection_state("connected" if count > 0 else "failed")
         self._set_connect_buttons()
         if count > 0:
             message = f"Connected — {count} months available"
@@ -1233,40 +1245,57 @@ class MainWindow(QMainWindow):
         self.set_status(message)
 
     def _on_connect_months_loaded(self, months: list[Any]) -> None:
-        self.collect_tab._on_months_loaded(months)
+        # NY ConnectBrowserWorker callback — months and connection state
+        # belong to the NY panel regardless of which court is active.
+        ny_panel = self._court_panels.get("ny_ad2")
+        if ny_panel is not None:
+            ny_panel._on_months_loaded(months)
+            if hasattr(ny_panel, "set_connection_state"):
+                ny_panel.set_connection_state("connected")
+        if self._get_active_panel() is not ny_panel:
+            return
         self._connecting = False
         self._connected = True
         self._connect_failed = False
-        # Update NY panel's connection state
-        if hasattr(self.collect_tab, "set_connection_state"):
-            self.collect_tab.set_connection_state("connected")
         self._set_connect_buttons()
         self.set_status(f"Connected — {len(months)} months available")
 
     def _on_connect_failed(self, error: str) -> None:
+        # NY ConnectBrowserWorker callback — failure state belongs to the
+        # NY panel; the header only flips when NY is the active court.
+        ny_panel = self._court_panels.get("ny_ad2")
+        if ny_panel is not None:
+            if hasattr(ny_panel, "set_connection_state"):
+                ny_panel.set_connection_state("failed")
+            ny_panel.append_log(f"Connection failed: {error}", "ERROR")
+        if self._get_active_panel() is not ny_panel:
+            return
         self._connecting = False
         self._connected = False
         self._connect_failed = True
-        # Update NY panel's connection state
-        if hasattr(self.collect_tab, "set_connection_state"):
-            self.collect_tab.set_connection_state("failed")
-        self.collect_tab.append_log(f"Connection failed: {error}", "ERROR")
         self._set_connect_buttons()
         self.set_status("Connection failed — click Connect to retry")
 
     def _on_connect_browser_closed(self) -> None:
-        if self._connected:
+        # NY ConnectBrowserWorker callback — always target the NY panel,
+        # never the (possibly Ohio) active panel. Header state only changes
+        # when NY is the court the user is looking at.
+        ny_panel = self._court_panels.get("ny_ad2")
+        active_is_ny = self._get_active_panel() is ny_panel
+        if active_is_ny and self._connected:
+            return
+        if ny_panel is not None:
+            ny_panel.clear_connection()
+            ny_panel.append_log("Court browser closed.", "INFO")
+            if hasattr(ny_panel, "set_connection_state"):
+                ny_panel.set_connection_state("idle")
+        if not active_is_ny:
             return
         self._connecting = False
         self._connected = False
         self._connect_failed = False
-        self.collect_tab.clear_connection()
-        self.collect_tab.append_log("Court browser closed.", "INFO")
         self._set_connect_buttons()
         self.set_status("Disconnected.")
-        # Update NY panel's connection state
-        if hasattr(self.collect_tab, "set_connection_state"):
-            self.collect_tab.set_connection_state("idle")
 
     def _on_connect_worker_finished(self) -> None:
         worker = self._connect_worker
@@ -1275,20 +1304,32 @@ class MainWindow(QMainWindow):
         if worker.isRunning():
             return
         self._connect_worker = None
+        # NY ConnectBrowserWorker callback — an un-connected NY worker
+        # leaves the NY panel idle, never the (possibly Ohio) active panel.
+        ny_panel = self._court_panels.get("ny_ad2")
+        if ny_panel is not None and not (
+            self._get_active_panel() is ny_panel and self._connected
+        ):
+            if hasattr(ny_panel, "set_connection_state"):
+                ny_panel.set_connection_state("idle")
+        if self._get_active_panel() is not ny_panel:
+            return
         if not self._connected:
             self._connecting = False
             self._set_connect_buttons()
-            # Update NY panel's connection state
-            if hasattr(self.collect_tab, "set_connection_state"):
-                self.collect_tab.set_connection_state("idle")
 
     def _disconnect_court_browser(self) -> bool:
+        # Only the NY ConnectBrowserWorker / NY panel are touched here —
+        # this can run while Ohio is the active panel (e.g. from
+        # _apply_clear_reset), and must not clear Ohio's connection.
+        ny_panel = self._court_panels.get("ny_ad2")
         worker = self._connect_worker
         if worker is not None:
             worker.request_disconnect()
             if worker.isRunning() and not worker.wait(10000):
                 message = "Could not close the court browser. Try disconnecting again."
-                self.collect_tab.append_log(message, "ERROR")
+                if ny_panel is not None:
+                    ny_panel.append_log(message, "ERROR")
                 self.set_status(message)
                 return False
             adapter = getattr(worker, "adapter", None)
@@ -1296,12 +1337,20 @@ class MainWindow(QMainWindow):
                 try:
                     adapter.terminate_browser()
                 except Exception as exc:
-                    self.collect_tab.append_log(
-                        f"Could not terminate court browser: {exc}", "WARNING"
-                    )
+                    if ny_panel is not None:
+                        ny_panel.append_log(
+                            f"Could not terminate court browser: {exc}", "WARNING"
+                        )
             self._connect_worker = None
 
-        self.collect_tab.clear_connection()
+        if ny_panel is not None:
+            ny_panel.clear_connection()
+            # Belt-and-braces: NY must never stay stuck reporting
+            # "connected"/"connecting" after a disconnect.
+            if hasattr(ny_panel, "set_connection_state"):
+                ny_panel.set_connection_state("idle")
+        if self._get_active_panel() is not ny_panel:
+            return True
         self._connecting = False
         self._connected = False
         self._connect_failed = False
@@ -1367,6 +1416,10 @@ class MainWindow(QMainWindow):
                 self._connecting = False
                 self._connected = False
                 self._connect_failed = True
+            else:
+                self._connecting = False
+                self._connected = False
+                self._connect_failed = False
         self._set_connect_buttons()
 
     def _on_menu_clear_clicked(self) -> None:
@@ -1424,34 +1477,75 @@ class MainWindow(QMainWindow):
                 loader()
             done.append(f"cache and old logs ({removed} file(s))")
 
-        # 3. Reset browser data and cookies: disconnect court browsers,
-        #    terminate launched Chrome processes, then wipe cookies/site data
-        #    inside every profile under chrome_profile/.
+        # 3. Reset browser profile & connection: stop active workers,
+        #    disconnect header Connect state, terminate launched Chrome
+        #    processes, and delete every persistent profile directory.
         if opts["reset_profile"]:
+            # Disconnect header ConnectBrowserWorker (NY) if active
+            self._disconnect_court_browser()
+
+            # Stop and clear connection state on all court panels (NY, Ohio, etc.)
             for panel in self._court_panels.values():
+                if hasattr(panel, "is_busy") and panel.is_busy():
+                    if hasattr(panel, "stop_active_worker"):
+                        try:
+                            panel.stop_active_worker()
+                        except Exception:
+                            pass
+                if hasattr(panel, "disconnect"):
+                    try:
+                        panel.disconnect()
+                    except Exception:
+                        pass
                 if hasattr(panel, "clear_connection"):
                     try:
                         panel.clear_connection()
                     except Exception:
                         pass
+
             terminate_all_browser_sessions()
+
             profiles_root = chrome_profiles_dir()
             cleared = 0
+            locked: list[str] = []
             if profiles_root.exists():
                 for profile in sorted(profiles_root.iterdir()):
                     if not profile.is_dir():
                         continue
-                    for pattern in ("Cookies*", "Site Data*"):
-                        for item in sorted(profile.rglob(pattern), key=lambda p: len(p.parts), reverse=True):
-                            try:
-                                if item.is_dir():
-                                    shutil.rmtree(item, ignore_errors=True)
-                                else:
-                                    item.unlink(missing_ok=True)
-                                cleared += 1
-                            except OSError:
-                                pass
-            done.append(f"browser cookies/site data ({cleared} item(s))")
+                    try:
+                        shutil.rmtree(profile)
+                        cleared += 1
+                    except PermissionError:
+                        locked.append(profile.name)
+                    except OSError:
+                        # Fall back to clearing cookies/site data if root dir is locked
+                        for pattern in ("Cookies*", "Site Data*"):
+                            for item in sorted(
+                                profile.rglob(pattern),
+                                key=lambda p: len(p.parts),
+                                reverse=True,
+                            ):
+                                try:
+                                    if item.is_dir():
+                                        shutil.rmtree(item, ignore_errors=True)
+                                    else:
+                                        item.unlink(missing_ok=True)
+                                    cleared += 1
+                                except OSError:
+                                    pass
+
+            # Force header Connect button back to idle state
+            self._connected = False
+            self._connecting = False
+            self._connect_failed = False
+            self._set_connect_buttons()
+
+            if locked:
+                done.append(
+                    f"browser profile reset ({cleared} cleared; locked: {', '.join(locked)} — close Chrome and retry)"
+                )
+            else:
+                done.append(f"browser profile and connection reset ({cleared} profile(s) removed)")
 
         # 4. Delete downloaded court files under Manual Collect Download.
         if opts["delete_downloads"]:
