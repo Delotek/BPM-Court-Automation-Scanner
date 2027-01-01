@@ -716,6 +716,169 @@ def _darke_folder_name(county: str, file_date: str) -> str:
     return sanitize_folder_name(county)
 
 
+# --------------------------------------------------------------------------
+# Page-1 OCR Cover-Page Verification
+# --------------------------------------------------------------------------
+
+def _extract_brief_title_from_cover(cover_text: str) -> str:
+    """Extract the brief title line(s) from cover page text.
+
+    Cover pages typically have:
+    - Caption lines (party names, case numbers, attorney info) - IGNORE
+    - Brief title line (e.g., "BRIEF OF PLAINTIFF-APPELLEE, STATE OF OHIO") - KEEP
+    - Sometimes the title wraps to the next line
+
+    Strategy: Find the first line containing "BRIEF" (case-insensitive) and
+    include the next line if it looks like a continuation (short, no period).
+    """
+    import re
+    lines = [line.strip() for line in cover_text.splitlines() if line.strip()]
+
+    for i, line in enumerate(lines):
+        if re.search(r"\bBRIEF\b", line, re.IGNORECASE):
+            # Found a brief title line - include it and possibly the next line
+            title_parts = [line]
+            # Check next line for continuation (short, no period, no case number pattern)
+            if i + 1 < len(lines):
+                next_line = lines[i + 1]
+                if len(next_line) < 80 and not re.search(r"\b(?:CASE|NO\.?|VS|V\.)\b", next_line, re.IGNORECASE):
+                    if not next_line.endswith("."):
+                        title_parts.append(next_line)
+            return " ".join(title_parts)
+
+    # Fallback: return first 500 chars if no BRIEF line found
+    return cover_text[:500]
+
+
+def _verify_brief_label_with_ocr(
+    pdf_path: Path,
+    docket_label: str,
+    log: Callable[[str], None],
+) -> str | None:
+    """Verify/override brief label using OCR on page 1 of the downloaded PDF.
+
+    Only runs for brief labels (AppellantBrief, AppelleeBrief, AppellantReplyBrief,
+    AppelleeReplyBrief, ReplyBrief, etc.). Returns a corrected label if the cover
+    page clearly indicates a more specific or contradictory brief type, otherwise
+    returns None to keep the docket-based label.
+
+    Strategy:
+    - Try ``page.get_text()`` first (fast, works for text-based PDFs).
+    - If extracted text < 50 chars, render top 65% of page 1 at 200 DPI as
+      grayscale and run Tesseract OCR (--psm 6 = single uniform block).
+    - Extract the brief title line from the cover text (ignoring caption/attorney lines).
+    - Delegate to ``classify_bpm_with_rule(title_text, court_key="darke")`` as the
+      single source of truth for classification.
+    - If the core classifier returns a brief category with a more specific or
+      contradictory rule_label, return that for renaming.
+    - Auto-locates ``tesseract.exe`` on Windows if not on PATH.
+    - Any failure (missing deps, Tesseract not found, OCR error) logs **one**
+      warning and returns None (no crash in production).
+    """
+    # Only verify brief types that benefit from cover-page confirmation
+    brief_labels = {
+        "AppellantBrief",
+        "AppelleeBrief",
+        "AppellantReplyBrief",
+        "AppelleeReplyBrief",
+        "ReplyBrief",
+        "CrossAppellantBrief",
+        "SupplementalBrief",
+        "AmicusBrief",
+        "AndersBrief",
+        "MeritsBrief",
+        "GenericBrief",
+    }
+    if docket_label not in brief_labels:
+        return None
+
+    # Lazy imports with graceful fallback
+    try:
+        import pymupdf as fitz
+    except Exception as exc:  # noqa: BLE001
+        log(f"[OCR VERIFY] pymupdf not available: {exc}")
+        return None
+
+    try:
+        import pytesseract
+        from PIL import Image
+    except Exception as exc:  # noqa: BLE001
+        log(f"[OCR VERIFY] pytesseract/Pillow not available: {exc}")
+        return None
+
+    # Auto-set tesseract_cmd on Windows if not on PATH
+    import shutil
+    if not shutil.which("tesseract"):
+        win_path = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+        if Path(win_path).is_file():
+            pytesseract.pytesseract.tesseract_cmd = win_path
+        else:
+            log("[OCR VERIFY] Tesseract not found on PATH or at default Windows location")
+            return None
+
+    try:
+        doc = fitz.open(pdf_path)
+        if doc.page_count == 0:
+            log(f"[OCR VERIFY] {pdf_path.name}: empty PDF")
+            return None
+        page = doc[0]
+
+        # 1. Try native text extraction first (fast, accurate for text PDFs)
+        native_text = page.get_text() or ""
+        if len(native_text.strip()) >= 50:
+            cover_text = native_text.strip()
+        else:
+            # 2. Fallback: OCR the top 65% of page 1 at 200 DPI grayscale
+            clip = fitz.Rect(0, 0, page.rect.width, page.rect.height * 0.65)
+            pix = page.get_pixmap(dpi=200, clip=clip, colorspace=fitz.csGRAY)
+            img = Image.frombytes("L", [pix.width, pix.height], pix.samples)
+            cover_text = pytesseract.image_to_string(img, config="--psm 6")
+        doc.close()
+
+        if not cover_text or len(cover_text.strip()) < 10:
+            return None
+
+        # Extract the brief title line(s) - ignore caption/attorney/case number lines
+        title_text = _extract_brief_title_from_cover(cover_text)
+
+        # Delegate to core classifier as single source of truth
+        from bpm_court_autoscan.core.bpm_classifier import classify_bpm_with_rule
+        category, rule_label, normalized = classify_bpm_with_rule(title_text, court_key="darke")
+
+        # Only act on brief classifications
+        if category != "briefs":
+            log(f"[OCR VERIFY] {pdf_path.name}: cover page classified as '{category}' ({rule_label}), not a brief - keeping docket label")
+            return None
+
+        # Map core rule labels to Darke's OHCoa filename labels (same as _classify_target_document)
+        label_map = {
+            "AppellantBrief": "AppellantBrief",
+            "AppelleeBrief": "AppelleeBrief",
+            "AppellantReplyBrief": "AppellantReplyBrief",
+            "AppelleeReplyBrief": "AppelleeReplyBrief",
+            "MeritsBrief": "AppellantBrief",   # Merits brief = appellant brief
+            "GenericBrief": "AppellantBrief",  # Default fallback
+            "CrossAppellantBrief": "CrossAppellantBrief",
+            "SupplementalBrief": "SupplementalBrief",
+            "AmicusBrief": "AmicusBrief",
+            "AndersBrief": "AndersBrief",
+            "ReplyBrief": "AppellantReplyBrief",  # Generic reply -> assume appellant
+        }
+        ocr_label = label_map.get(rule_label, rule_label)
+
+        # Only rename if OCR found a different/more specific label
+        if ocr_label != docket_label:
+            log(f"[OCR VERIFY] {pdf_path.name}: docket='{docket_label}' vs cover='{ocr_label}' (rule={rule_label}, title='{title_text[:80]}')")
+            return ocr_label
+
+        log(f"[OCR VERIFY] {pdf_path.name}: cover page confirms '{docket_label}' (rule={rule_label})")
+        return None
+
+    except Exception as exc:  # noqa: BLE001
+        log(f"[OCR VERIFY] {pdf_path.name}: OCR failed ({exc})")
+        return None
+
+
 def download_darke_briefs(
     cases: List[Dict[str, Any]],
     output_dir: str,
@@ -1465,6 +1628,27 @@ def download_darke_briefs(
                                     "label": label,
                                 })
                                 doc_names.append(target_path.name)
+
+                                # --- OCR Cover-Page Verification ---
+                                # Verify the brief label against the actual cover page.
+                                # If the cover page indicates a more specific/contradictory
+                                # brief type, rename the file accordingly.
+                                corrected_label = _verify_brief_label_with_ocr(
+                                    target_path, label, log
+                                )
+                                if corrected_label and corrected_label != label:
+                                    new_name = _ohcoa_filename(case_no, corrected_label)
+                                    new_path = _unique_target(current_out, new_name)
+                                    err = _rename_with_retry(target_path, new_path)
+                                    if err is None and new_path.exists() and new_path.stat().st_size > 0:
+                                        log(f"  [OCR VERIFY] Renamed {target_path.name} -> "
+                                            f"{new_path.name} (cover page matched {corrected_label})")
+                                        # Update the recorded download info
+                                        downloaded[-1]["file"] = new_path.name
+                                        downloaded[-1]["label"] = corrected_label
+                                        doc_names[-1] = new_path.name
+                                    else:
+                                        log(f"  [OCR VERIFY] Rename failed for {target_path.name}: {err}")
                         else:
                             log(f"  [WARN] No file downloaded for {desc[:60]}")
                             failed.append({

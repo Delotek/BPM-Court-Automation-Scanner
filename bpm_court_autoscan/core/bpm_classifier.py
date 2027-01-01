@@ -252,15 +252,18 @@ COURT_OVERRIDES: dict[str, tuple[BpmRule, ...]] = {
               r"\bMERITS\s+BRIEF\b"),
         # "BRIEF OF ... APPELLANT/APPELLEE" format (Darke-specific)
         # Priority 19: beats generic ReplyBrief (20) and Appellant/AppelleeBrief (22/23).
+        # Use tight gap (?:\s+\S+){0,4}\s+ instead of greedy .* to prevent
+        # cross-matching between caption (e.g., "DEFENDANT-APPELLANT") and title
+        # (e.g., "BRIEF OF PLAINTIFF-APPELLEE, STATE OF OHIO").
         _rule("briefs", "AppellantReplyBrief", 19,
-              r"\bREPLY\s+BRIEF\b.*\b(?:APPELLANTS?|DEFENDANT[-\s]?APPELLANTS?)\b"),
+              r"\bREPLY\s+BRIEF\b(?:\s+OF)?(?:\s+(?:THE|DEFENDANT|PLAINTIFF))?\s+(?:DEFENDANT[-\s]?)?APPELLANTS?\b"),
         _rule("briefs", "AppelleeReplyBrief", 19,
-              r"\bREPLY\s+BRIEF\b.*\b(?:APPELLEES?|RESPONDENTS?|PLAINTIFFS?[-\s]?APPELLEES?)\b"),
+              r"\bREPLY\s+BRIEF\b(?:\s+OF)?(?:\s+(?:THE|DEFENDANT|PLAINTIFF))?\s+(?:PLAINTIFFS?[-\s]?)?(?:APPELLEES?|RESPONDENTS?|APPLLEE)\b"),
         # Also catch "REPLY BRIEF OF APPELLANT" without "OF" after BRIEF
         _rule("briefs", "AppellantReplyBrief", 19,
-              r"\bREPLY\s+BRIEF\b.*\bAPPELLANT\b"),
+              r"\bREPLY\s+BRIEF\b(?:\s+OF)?\s+APPELLANT\b"),
         _rule("briefs", "AppelleeReplyBrief", 19,
-              r"\bREPLY\s+BRIEF\b.*\b(?:APPELLEE|RESPONDENT)\b"),
+              r"\bREPLY\s+BRIEF\b(?:\s+OF)?\s+(?:APPELLEE|RESPONDENT)\b"),
         # Catch "APPELLANT REPLY BRIEF" / "APPELLANT'S REPLY BRIEF" format
         # (appellant name comes BEFORE "REPLY BRIEF" instead of after)
         _rule("briefs", "AppellantReplyBrief", 19,
@@ -268,12 +271,12 @@ COURT_OVERRIDES: dict[str, tuple[BpmRule, ...]] = {
         _rule("briefs", "AppelleeReplyBrief", 19,
               r"\b(?:APPELLEES?|RESPONDENTS?|PLAINTIFFS?[-\s]?APPELLEES?)(?:'S)?\s+REPLY\s+BRIEF\b"),
         _rule("briefs", "AppellantBrief", 21,
-              r"\bBRIEF\s+OF\b.*\b(?:APPELLANTS?|DEFENDANT[-\s]?APPELLANTS?)\b"),
+              r"\bBRIEF\s+OF\b(?:\s+(?:THE|DEFENDANT|PLAINTIFF))?\s+(?:DEFENDANT[-\s]?)?APPELLANTS?\b"),
         _rule("briefs", "AppelleeBrief", 21,
-              r"\bBRIEF\s+OF\b.*\b(?:APPELLEES?|RESPONDENTS?|PLAINTIFFS?[-\s]?APPELLEES?)\b"),
+              r"\bBRIEF\s+OF\b(?:\s+(?:THE|DEFENDANT|PLAINTIFF))?\s+(?:PLAINTIFFS?[-\s]?)?(?:APPELLEES?|RESPONDENTS?|APPLLEE)\b"),
         # Tolerate typo "APPLLEE" -> "APPELLEE" (Darke data quality)
         _rule("briefs", "AppelleeBrief", 21,
-              r"\bBRIEF\s+OF\b.*\bPLAINTIFFS?[-\s]?APPLLEE\b"),
+              r"\bBRIEF\s+OF\b(?:\s+(?:THE|DEFENDANT|PLAINTIFF))?\s+PLAINTIFFS?[-\s]?APPLLEE\b"),
 
         # Additional Darke exclusions for administrative/court-action docs
         # that aren't caught by the high-priority patterns above.
