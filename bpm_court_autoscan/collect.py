@@ -557,6 +557,7 @@ def scan_month(
                             "source_doc": source_doc,
                             "source_date": source_date,
                             "note": "Case was not found on NYSCEF.",
+                            "message": "No Records Found",
                         }
                         summary.not_found += 1
                         append_later_check(
@@ -566,7 +567,7 @@ def scan_month(
                             NOT_FOUND,
                             note="Case was not found on NYSCEF.",
                         )
-                        _emit(on_log, f"{docket}: Case not found on NYSCEF.")
+                        _emit(on_log, f"[NO MATCH] {docket}: No Records Found")
                     else:
                         _emit(
                             on_status,
@@ -583,6 +584,7 @@ def scan_month(
                                 "source_doc": source_doc,
                                 "source_date": source_date,
                                 "note": "No brief found on the case page.",
+                                "message": "No BPM Documents Found",
                             }
                             summary.no_brief += 1
                             append_later_check(
@@ -592,7 +594,7 @@ def scan_month(
                                 NO_BRIEF,
                                 note="No brief found on the case page.",
                             )
-                            _emit(on_log, f"{docket}: No brief found on the case page.")
+                            _emit(on_log, f"[NO BPM] {docket}: No BPM Documents Found")
                         else:
                             titles = [title for title, _loc in briefs]
                             result = {

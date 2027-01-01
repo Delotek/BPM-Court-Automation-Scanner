@@ -188,7 +188,109 @@ DEFAULT_BPM_RULES: tuple[BpmRule, ...] = tuple(
 #               r"\bRELIEF\s+FROM\s+FINAL\s+ORDER\b"),
 #     ),
 # }
-COURT_OVERRIDES: dict[str, tuple[BpmRule, ...]] = {}
+# Court-specific rule overrides. Rules are merged with defaults and
+# re-sorted by priority (lower = more specific = checked first).
+COURT_OVERRIDES: dict[str, tuple[BpmRule, ...]] = {
+    "darke": (
+        # HIGH-PRIORITY EXCLUSIONS (priority 5-9): run BEFORE any brief rule
+        # These catch court/administrative entries that mention "brief" in body text.
+        _rule("exclude", "JournalEntry", 5,
+              r"^\s*JOURNAL\s+ENTRY\b"),
+        _rule("exclude", "DecisionEntry", 6,
+              r"^\s*DECISION\s+(?:AND\s+)?ENTRY\b"),
+        _rule("exclude", "JudgmentEntry", 7,
+              r"^\s*JUDGMENT\s+ENTRY\b"),
+        _rule("exclude", "FinalEntry", 8,
+              r"^\s*FINAL\s+ENTRY\b"),
+        _rule("exclude", "ShowCause", 9,
+              r"^\s*SHOW\s+CAUSE\b"),
+        _rule("exclude", "OrderOrOrdered", 10,
+              r"^\s*ORDER(?:ED\s+THAT)?\b"),
+        # "EXTENSION OF TIME" and "ADDITIONAL TIME" as standalone entry prefixes
+        # (not buried in brief body text). Must be start-anchored to avoid
+        # false positives on briefs mentioning extension deadlines.
+        _rule("exclude", "ExtensionOfTime", 11,
+              r"^\s*EXTENSION\s+OF\s+TIME\b"),
+        _rule("exclude", "AdditionalTime", 11,
+              r"^\s*ADDITIONAL\s+TIME\b"),
+        _rule("exclude", "MotionForExtension", 12,
+              r"^\s*MOTION\s+FOR\s+EXTENSION\b"),
+        # MOTION TO WITHDRAW (and similar counsel withdrawal motions)
+        _rule("exclude", "MotionToWithdraw", 12,
+              r"^\s*MOTION\s+TO\s+WITHDRAW\b"),
+        # EXTENSION OF TIME / ADDITIONAL TIME / ENLARGING TIME when part of
+        # a motion title (e.g., "MOTION TO WITHDRAW ... AND FOR EXTENSION OF TIME").
+        # These are NOT start-anchored because they appear after "MOTION ...".
+        # The start-anchored versions (pri 11) catch standalone entries.
+        _rule("exclude", "MotionForExtensionOfTime", 12,
+              r"^\s*MOTION\b.*\bFOR\s+EXTENSION\s+OF\s+TIME\b"),
+        _rule("exclude", "MotionForAdditionalTime", 12,
+              r"^\s*MOTION\b.*\bADDITIONAL\s+TIME\b"),
+        _rule("exclude", "MotionEnlargingTime", 12,
+              r"^\s*MOTION\b.*\b(?:ENLARGING|ENLGARGING)\s+TIME\b"),
+        # Generic MOTION exclusion: catches "MOTION ..." at start that are NOT
+        # protected target motions (Rehearing, Review, Reconsideration, Relief from Final Order).
+        # Runs at priority 13 (before briefs at 19+, but uses negative lookahead
+        # to NOT match the protected motions which have their own include rules
+        # at default priorities 33-35).
+        _rule("exclude", "MotionGeneric", 13,
+              r"^\s*MOTION\b(?!.*\b(?:FOR\s+(?:REHEARING|REVIEW|RECONSIDER(?:ATION)?)|TO\s+RECONSIDER(?:ATION)?|RELIEF\s+FROM\s+FINAL\s+ORDER)\b)"),
+        _rule("exclude", "Affidavit", 13,
+              r"^\s*AFFIDAVIT\b"),
+        _rule("exclude", "Opinion", 14,
+              r"^\s*OPINION\b"),
+        _rule("exclude", "Transcript", 15,
+              r"^\s*TRANSCRIPT\b"),
+        _rule("exclude", "Praecipe", 16,
+              r"^\s*PRAECIPE\b"),
+        _rule("exclude", "Notification", 17,
+              r"^\s*NOTIFICATION\b"),
+
+        # MERITS BRIEF - Darke-specific brief type (matches "MERITS BRIEF OF ...",
+        # "MERITS BRIEF" anywhere in title). Must beat GenericBrief (pri 27).
+        _rule("briefs", "MeritsBrief", 26,
+              r"\bMERITS\s+BRIEF\b"),
+        # "BRIEF OF ... APPELLANT/APPELLEE" format (Darke-specific)
+        # Priority 19: beats generic ReplyBrief (20) and Appellant/AppelleeBrief (22/23).
+        _rule("briefs", "AppellantReplyBrief", 19,
+              r"\bREPLY\s+BRIEF\b.*\b(?:APPELLANTS?|DEFENDANT[-\s]?APPELLANTS?)\b"),
+        _rule("briefs", "AppelleeReplyBrief", 19,
+              r"\bREPLY\s+BRIEF\b.*\b(?:APPELLEES?|RESPONDENTS?|PLAINTIFFS?[-\s]?APPELLEES?)\b"),
+        # Also catch "REPLY BRIEF OF APPELLANT" without "OF" after BRIEF
+        _rule("briefs", "AppellantReplyBrief", 19,
+              r"\bREPLY\s+BRIEF\b.*\bAPPELLANT\b"),
+        _rule("briefs", "AppelleeReplyBrief", 19,
+              r"\bREPLY\s+BRIEF\b.*\b(?:APPELLEE|RESPONDENT)\b"),
+        # Catch "APPELLANT REPLY BRIEF" / "APPELLANT'S REPLY BRIEF" format
+        # (appellant name comes BEFORE "REPLY BRIEF" instead of after)
+        _rule("briefs", "AppellantReplyBrief", 19,
+              r"\b(?:APPELLANTS?|DEFENDANT[-\s]?APPELLANTS?)(?:'S)?\s+REPLY\s+BRIEF\b"),
+        _rule("briefs", "AppelleeReplyBrief", 19,
+              r"\b(?:APPELLEES?|RESPONDENTS?|PLAINTIFFS?[-\s]?APPELLEES?)(?:'S)?\s+REPLY\s+BRIEF\b"),
+        _rule("briefs", "AppellantBrief", 21,
+              r"\bBRIEF\s+OF\b.*\b(?:APPELLANTS?|DEFENDANT[-\s]?APPELLANTS?)\b"),
+        _rule("briefs", "AppelleeBrief", 21,
+              r"\bBRIEF\s+OF\b.*\b(?:APPELLEES?|RESPONDENTS?|PLAINTIFFS?[-\s]?APPELLEES?)\b"),
+        # Tolerate typo "APPLLEE" -> "APPELLEE" (Darke data quality)
+        _rule("briefs", "AppelleeBrief", 21,
+              r"\bBRIEF\s+OF\b.*\bPLAINTIFFS?[-\s]?APPLLEE\b"),
+
+        # Additional Darke exclusions for administrative/court-action docs
+        # that aren't caught by the high-priority patterns above.
+        _rule("exclude", "AffidavitNonService", 55,
+              r"\bAFFIDAVIT\s+(?:OF\s+)?(?!SERVICE\b)\w+"),
+        _rule("exclude", "JournalEntryGeneric", 55,
+              r"\bJOURNAL\s+ENTRY\b"),
+        _rule("exclude", "FinalEntryGeneric", 55,
+              r"\bFINAL\s+ENTRY\b"),
+        _rule("exclude", "NotificationGeneric", 55,
+              r"\bNOTIFICATION\b"),
+        _rule("exclude", "PraecipeGeneric", 55,
+              r"\bPRAECIPE\b"),
+        _rule("exclude", "Costs", 55,
+              r"\bCOSTS?\b"),
+    ),
+}
 
 # Compiled-pattern caches: default list, plus one per court override key.
 _DEFAULT_COMPILED: tuple[tuple[BpmRule, tuple[re.Pattern[str], ...]], ...] = tuple(
@@ -225,20 +327,40 @@ def _normalize_text(raw: str) -> str:
     """Normalize a filename or docket description for matching.
 
     Strips file extensions (.pdf), common court filename prefixes such as
-    ``OHCoa_29498_``, path components, and separators (``_``, ``-``, ``.``),
-    splits camel-case labels (``AppellantBrief`` → ``Appellant Brief``),
-    and collapses whitespace. Matching itself is case-insensitive.
+    ``OHCoa_29498_``, path components (only for actual file paths, not
+    docket text with slashes like "DEFENDANT/APPELLANT"), and separators
+    (``_``, ``-``, ``.``), splits camel-case labels
+    (``AppellantBrief`` -> ``Appellant Brief``), and collapses whitespace.
+    Matching itself is case-insensitive.
     """
     text = str(raw or "").strip()
-    # Keep only the last path component.
-    text = text.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+
+    # Strip path component ONLY if it looks like an actual file path:
+    # - the part after the last "/" has a court prefix (OHCoa_, NYAD2_, etc.)
+    # - OR the part after "/" has a file extension and the part before "/"
+    #   contains path separators (\ or multiple /).
+    # This avoids stripping "DEFENDANT/APPELLANT" in docket descriptions.
+    def _maybe_strip_path(t: str) -> str:
+        parts = t.rsplit("/", 1)
+        if len(parts) != 2:
+            return t
+        before, after = parts
+        after_has_ext = bool(re.search(r"\.(pdf|PDF|txt|TXT|doc|DOC|docx|DOCX)$", after))
+        before_is_path = "\\" in before or "/" in before
+        if _PREFIX_RE.match(after) or (after_has_ext and before_is_path):
+            return after
+        return t
+
+    text = _maybe_strip_path(text)
+    text = text.rsplit("\\", 1)[-1]  # backslash paths (Windows) are safe
+
     # Strip file extension(s).
     text = re.sub(r"(?:\.pdf|\.PDF)$", "", text).strip()
     # Strip court prefixes like "OHCoa_29498_".
     text = _PREFIX_RE.sub("", text)
     # Split camelCase so "AppellantBrief" becomes "Appellant Brief".
     text = _CAMEL_RE.sub(" ", text)
-    # Separators → spaces, collapse runs. Possessives/apostrophes vanish
+    # Separators -> spaces, collapse runs. Possessives/apostrophes vanish
     # so "Appellant's Reply Brief" matches appellant/reply patterns cleanly.
     text = text.replace("'", "")
     text = re.sub(r"[_\-.]+", " ", text)
@@ -266,6 +388,27 @@ def classify_bpm(
             if pat.search(normalized):
                 return (rule.category, normalized)
     return ("unknown", "Unknown")
+
+
+def classify_bpm_with_rule(
+    raw_text_or_filename: str,
+    *,
+    court_key: str | None = None,
+) -> tuple[str, str, str]:
+    """Classify and return (category, rule_label, normalized_text).
+
+    ``rule_label`` is the BpmRule.label (e.g., "AppellantBrief", "ReplyBrief",
+    "MeritsBrief", "GenericBrief") which can be used for court-specific
+    filename conventions. Returns "Unknown" for rule_label when no match.
+    """
+    normalized = _normalize_text(raw_text_or_filename)
+    if not normalized:
+        return ("unknown", "Unknown", "Unknown")
+    for rule, patterns in _compiled_for(court_key):
+        for pat in patterns:
+            if pat.search(normalized):
+                return (rule.category, rule.label, normalized)
+    return ("unknown", "Unknown", "Unknown")
 
 
 def is_target_bpm(

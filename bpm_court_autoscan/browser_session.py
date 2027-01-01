@@ -439,12 +439,17 @@ class CDPBrowserSession:
         on_log: Callable[[str], None] | None = None,
         headless: bool = False,
         cdp_port: int | None = None,
+        extra_args: Sequence[str] = (),
     ) -> None:
         self.channel = channel.lower()
         self.profile_dir = Path(profile_dir) if profile_dir is not None else None
         self.executable_path = executable_path
         self.on_log = on_log
         self.headless = bool(headless)
+        # Site-specific launch flags (e.g. Darke County's plain-HTTP CourtVIEW
+        # needs --unsafely-treat-insecure-origin-as-secure so Chrome does not
+        # block its PDF downloads). Never automation/fingerprint switches.
+        self.extra_args = tuple(str(a) for a in extra_args)
         self._explicit_cdp_port = cdp_port
         self.pw: Playwright | None = None
         self.browser: Browser | None = None
@@ -642,6 +647,7 @@ class CDPBrowserSession:
                     f"--user-data-dir={profile_dir}",
                     *_CLEAN_LAUNCH_FLAGS,
                     *(["--headless=new"] if self.headless else []),
+                    *self.extra_args,
                 ]
             )
             self.port = port

@@ -1,0 +1,112 @@
+[
+  {
+    "tag": "INPUT",
+    "type": "text",
+    "name": "",
+    "id": "",
+    "className": "",
+    "text": "",
+    "href": "",
+    "onclick": "",
+    "visible": true
+  },
+  {
+    "tag": "INPUT",
+    "type": "submit",
+    "name": "linkFrag:beginButton",
+    "id": "",
+    "className": "",
+    "text": "",
+    "href": "",
+    "onclick": "function onclick(event) {\n var b=document.getElementById('id21'); if (b!=null&&b.onclick!=null&&typeof(b.onclick) != 'undefined') {  var r = b.onclick.bind(b)(); if (r != false) b.click(); } else { b.",
+    "visible": true
+  },
+  {
+    "tag": "INPUT",
+    "type": "text",
+    "name": "captchaPanel:challengePassword",
+    "id": "id20",
+    "className": "captchaTxt",
+    "text": "",
+    "href": "",
+    "onclick": "",
+    "visible": true
+  },
+  {
+    "tag": "A",
+    "type": "",
+    "name": "",
+    "id": "",
+    "className": "",
+    "text": "Skip to main content",
+    "href": "http://70.62.18.22/eservices/home.page.2;jsessionid=B3B5615F48C6944D7B2E59B1CD047A8A#mainContent",
+    "onclick": "",
+    "visible": true
+  },
+  {
+    "tag": "A",
+    "type": "",
+    "name": "",
+    "id": "logonLink",
+    "className": "link",
+    "text": "Log on",
+    "href": "http://70.62.18.22/eservices/login.page;jsessionid=B3B5615F48C6944D7B2E59B1CD047A8A",
+    "onclick": "function onclick(event) {\n $('#processingDialog').dialog('open').dialog( \"option\", \"position\", { my: \"center\", at: \"center\", of: window });\n}",
+    "visible": true
+  },
+  {
+    "tag": "A",
+    "type": "",
+    "name": "",
+    "id": "id13",
+    "className": "link",
+    "text": "Home\ncurrently selected",
+    "href": "http://70.62.18.22/eservices/home.page;jsessionid=B3B5615F48C6944D7B2E59B1CD047A8A",
+    "onclick": "function onclick(event) {\n $('#processingDialog').dialog('open').dialog( \"option\", \"position\", { my: \"center\", at: \"center\", of: window });\n}",
+    "visible": true
+  },
+  {
+    "tag": "A",
+    "type": "",
+    "name": "",
+    "id": "id2a",
+    "className": "captchaLink",
+    "text": "",
+    "href": "http://70.62.18.22/eservices/home.page.2;jsessionid=B3B5615F48C6944D7B2E59B1CD047A8A#",
+    "onclick": "function onclick(event) {\nvar wcall=wicketAjaxGet(';jsessionid=B3B5615F48C6944D7B2E59B1CD047A8A?x=MIYN6KtsQBDZGRP8f5e2nKZi56u691-iJ2btuULCk*4DHPTBwVAtoaKZxBKhLo10Xy*mhHzRFQpdr-cE3OYUrh3vbHMTfKv-9xFMkN",
+    "visible": true
+  },
+  {
+    "tag": "A",
+    "type": "",
+    "name": "linkFrag:beginButton",
+    "id": "id21",
+    "className": "anchorButton welcome-section",
+    "text": "Click Here",
+    "href": "http://70.62.18.22/eservices/home.page.2;jsessionid=B3B5615F48C6944D7B2E59B1CD047A8A#",
+    "onclick": "function onclick(event) {\nvar wcall=wicketSubmitFormById('id27', ';jsessionid=B3B5615F48C6944D7B2E59B1CD047A8A?x=MIYN6KtsQBDZGRP8f5e2nKZi56u691-isYadPRwK7uPGhmecDfIwphV48BRrsf0Nv79KiVH9b7pIomHrB9QIRai",
+    "visible": true
+  },
+  {
+    "tag": "A",
+    "type": "",
+    "name": "",
+    "id": "",
+    "className": "",
+    "text": "WCAG Compliance",
+    "href": "http://70.62.18.22/eservices/accessibility.page;jsessionid=B3B5615F48C6944D7B2E59B1CD047A8A",
+    "onclick": "",
+    "visible": true
+  },
+  {
+    "tag": "FORM",
+    "type": "",
+    "name": "",
+    "id": "id27",
+    "className": "",
+    "text": "Important Notice about eAccess\n\nThe case information contained within this web site is generated fro",
+    "href": "",
+    "onclick": "",
+    "visible": true
+  }
+]

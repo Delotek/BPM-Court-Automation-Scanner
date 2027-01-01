@@ -906,7 +906,7 @@ class CollectTab(QWidget):
              "0 Briefs   0 Pleadings   0 Motions",
              "#112b26", "#1d4d42", "#34d399", "600"),
             ("pill_scanned", "0 No Match",
-             "Cases without a match: NO_BRIEF, NOT_FOUND, or ERROR",
+             "Cases without a match: No BPM Documents Found, No Records Found, or Error",
              "#1c2432", "#2b3648", "#cbd5e1", "500"),
             ("pill_remaining", "0 Left",
              "Cases remaining to process",
@@ -1545,6 +1545,8 @@ class CollectTab(QWidget):
             marker in message
             for marker in (
                 "not found",
+                "no records found",
+                "no bpm documents found",
                 "no brief found",
                 "already exists",
                 "stopped",

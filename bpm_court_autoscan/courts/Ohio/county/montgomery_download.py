@@ -2078,10 +2078,14 @@ def download_montgomery_briefs(
 
         {"county": ..., "docket": "CA30766", "file_date": "2/5/2026",
          "case_name": "State v. Baker", "downloaded_docs": [...],
-         "status": "downloaded" | "no_documents" | "skipped" | "failed",
-         "error": "..."}  # "error" only when status == "failed": a short
-                          # reason code (e.g. "row_click_failed",
-                          # "docket_tab_timeout", "no_records_returned",
+         "status": "downloaded" | "no_match" | "no_bpm" | "skipped" | "failed",
+         "message": "...", "error": "..."}
+                          # "message" is the UI-facing label ("No Records
+                          # Found" / "No BPM Documents Found"). "no_match" =
+                          # case not on CourtVIEW; "no_bpm" = case exists but
+                          # has no downloadable target documents. "error" only
+                          # when status == "failed": a short reason code (e.g.
+                          # "row_click_failed", "docket_tab_timeout",
                           # "search_timeout", "user_gate_not_cleared") or
                           # the exception text. Also logged as
                           # "[FAIL] {docket}: {reason}".
@@ -2187,6 +2191,7 @@ def download_montgomery_briefs(
             doc_names: List[str] = []
             status = "failed"
             fail_reason = ""
+            case_message = ""  # UI-facing status message (e.g. "No BPM Documents Found")
             in_case_view = False
             # End-of-case sweep inputs: this case's number and its last
             # downloaded doc label (the sweep falls back to the run-level
@@ -2277,7 +2282,6 @@ def download_montgomery_briefs(
                                     or "no matching records" in body
                                     or "0 records returned" in body):
                                 fail_reason = "no_records_returned"
-                                log(f"No records found for {search_query}")
                                 break
                     except Exception:  # noqa: BLE001
                         # If we can't check the table, fall through to row
@@ -2369,7 +2373,13 @@ def download_montgomery_briefs(
 
                 if stop():
                     fail_reason = fail_reason or "stopped_by_user"
-                if fail_reason or case_page is None:
+                if fail_reason == "no_records_returned":
+                    # The case does not exist on CourtVIEW — NOT an error and
+                    # NOT "no documents": keep it strictly separate.
+                    status = "no_match"
+                    case_message = "No Records Found"
+                    log(f"[NO MATCH] {search_query}: No Records Found")
+                elif fail_reason or case_page is None:
                     status = "failed"
                     reason = fail_reason or "unknown"
                     failed.append({"case_no": case_no, "reason": reason})
@@ -2391,10 +2401,13 @@ def download_montgomery_briefs(
                 # Step 4: target documents with DOWNLOAD buttons.
                 docs = _collect_target_documents(case_page, log)
                 if not docs:
-                    status = "no_documents"
-                    log(f"No target documents with DOWNLOAD on {case_num} docket")
+                    # Case opened cleanly but has no downloadable target
+                    # documents — distinct from both No Records and failures.
+                    status = "no_bpm"
+                    case_message = "No BPM Documents Found"
+                    log(f"[NO BPM] {case_num}: No BPM Documents Found")
                     skipped.append({"case_no": case_no, "reason": "no target documents"})
-                    progress(idx + 1, total, f"Skipped {case_num} (no target docs)")
+                    progress(idx + 1, total, f"No BPM documents ({case_num})")
                     continue
 
                 got_new = False
@@ -2540,6 +2553,7 @@ def download_montgomery_briefs(
                     # be recorded once per matching docket entry.
                     "downloaded_docs": list(dict.fromkeys(doc_names)),
                     "status": status,
+                    "message": case_message,
                 }
                 if status == "failed":
                     # Surface the exact failure reason in the GUI and log it

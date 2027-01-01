@@ -103,6 +103,11 @@ def montgomery_chrome_profile_dir() -> Path:
     return chrome_profiles_dir() / "montgomery_chrome_profile"
 
 
+def darke_chrome_profile_dir() -> Path:
+    """Chrome profile for the Darke County CourtVIEW docket downloader."""
+    return chrome_profiles_dir() / "darke_chrome_profile"
+
+
 def ny_download_dir(folder_name: str = "") -> Path:
     """NY AD2 download directory; ``folder_name`` adds a per-document subfolder."""
     base = manual_collect_dir() / NEW_YORK_DIRNAME

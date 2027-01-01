@@ -672,7 +672,7 @@ class Oh2ndCollectPanel(QWidget):
              "BPM documents (Briefs, Pleadings, Motions) downloaded",
              "#112b26", "#1d4d42", "#34d399", "600"),
             ("pill_no_match", "0 No Match",
-             "Cases with no target documents found",
+             "No Records Found or No BPM Documents Found",
              "#1c2432", "#2b3648", "#cbd5e1", "500"),
             ("pill_failed", "0 Failed",
              "Cases that failed to download",
@@ -1094,7 +1094,9 @@ class Oh2ndCollectPanel(QWidget):
                 return item.text().strip() if item is not None else ""
 
             county = _cell(1)
-            if "montgomery" not in county.lower():
+            county_lower = county.lower()
+            # Only Montgomery and Darke counties have download support.
+            if "montgomery" not in county_lower and "darke" not in county_lower:
                 continue
             case_no = _cell(2)
             cases.append(
@@ -1166,7 +1168,9 @@ class Oh2ndCollectPanel(QWidget):
             if key in seen_keys:
                 continue  # duplicate selection of the same docket
             seen_keys.add(key)
-            if "montgomery" not in county.lower():
+            county_lower = county.lower()
+            # Only Montgomery and Darke counties have download support.
+            if "montgomery" not in county_lower and "darke" not in county_lower:
                 skipped.append(f"{case_no} ({county or 'unknown county'})")
                 continue
             cases.append(
@@ -1180,20 +1184,20 @@ class Oh2ndCollectPanel(QWidget):
 
         if skipped:
             self.append_log(
-                f"Re-scan skipped {len(skipped)} non-Montgomery case(s): "
+                f"Re-scan skipped {len(skipped)} unsupported-county case(s): "
                 + ", ".join(skipped),
                 "WARNING",
             )
 
         if not cases:
             detail = (
-                f"Skipped {len(skipped)} non-Montgomery case(s) — nothing left to re-scan."
+                f"Skipped {len(skipped)} unsupported-county case(s) — nothing left to re-scan."
                 if skipped
                 else "Selected row(s) have no valid case number."
             )
             self.hint.setText(detail)
             self._set_progress_state(
-                "No Montgomery Cases Selected",
+                "No Downloadable Cases Selected",
                 detail,
                 dot_color="#f59e0b",
                 text_color="#fbbf24",
@@ -1203,7 +1207,7 @@ class Oh2ndCollectPanel(QWidget):
 
         self.hint.setText(
             f"Re-scanning {len(cases)} selected case(s)..."
-            + (f" Skipped {len(skipped)} non-Montgomery case(s)." if skipped else "")
+            + (f" Skipped {len(skipped)} unsupported-county case(s)." if skipped else "")
         )
         self._start_download(
             cases, activity_label=f"Re-scanning {len(cases)} selected case(s)"
@@ -1398,7 +1402,8 @@ class Oh2ndCollectPanel(QWidget):
 
             county = r.get("county", "")
             raw_case_no = r.get("case_no", "")
-            search_case_no = _format_case_number(raw_case_no, county)
+            search_case_no = r.get("search_case_no", "") \
+                or _format_case_number(raw_case_no, county)
 
             docs_count = str(len(r.get("downloaded_docs", []) or []))
             docs_item = QTableWidgetItem(docs_count)
@@ -1456,7 +1461,14 @@ class Oh2ndCollectPanel(QWidget):
                 )
             docs_html = ", ".join(links)
         else:
-            docs_html = "No documents downloaded"
+            # No documents: show the case's actual outcome. A missing case
+            # must read "No Records Found" — never "No BPM Documents Found".
+            msg = str(r.get("message", "") or "").strip()
+            if not msg and str(r.get("status", "") or "").strip() in (
+                "no_match", "no_records",
+            ):
+                msg = "No Records Found"
+            docs_html = msg or "No BPM Documents Found"
 
         self.hint.setText(
             f"{r.get('case_no', '')}  ·  {r.get('case_caption', '')}  "
@@ -1936,7 +1948,10 @@ class Oh2ndCollectPanel(QWidget):
         file_date = str(result.get("file_date", "") or "").strip()
         downloaded_docs = list(result.get("downloaded_docs") or [])
         status = str(result.get("status", "") or "").strip()
-        search_case_no = _format_case_number(docket, county)
+        # Prefer the county downloader's formatted search number (e.g. Darke
+        # CourtVIEW "02CA01578") when it emits one; otherwise format here.
+        search_case_no = str(result.get("formatted_case_no", "") or "").strip() \
+            or _format_case_number(docket, county)
 
         if self._dl_active:
             docs_n = len(downloaded_docs)
@@ -1978,6 +1993,11 @@ class Oh2ndCollectPanel(QWidget):
             "downloaded_docs": downloaded_docs,
             "date_collected": datetime.now().strftime("%Y-%m-%d"),
             "search_case_no": search_case_no,
+            # Per-case outcome from the downloader, so the hint banner can
+            # show the right label ("No Records Found" vs "No BPM Documents
+            # Found") instead of always saying the latter.
+            "status": status,
+            "message": str(result.get("message", "") or "").strip(),
         }
         # Update the collected-row for this docket in place (never append a
         # duplicate); docket identity is compared normalized so formatting

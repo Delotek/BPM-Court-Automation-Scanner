@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import Any
+
 from PySide6.QtCore import QThread, QObject, Signal, Qt
 
 from bpm_court_autoscan.courts.Ohio.case_list import (
@@ -8,6 +10,9 @@ from bpm_court_autoscan.courts.Ohio.case_list import (
 )
 from bpm_court_autoscan.courts.Ohio.county.montgomery_download import (
     download_montgomery_briefs,
+)
+from bpm_court_autoscan.courts.Ohio.county.darke_download import (
+    download_darke_briefs,
 )
 
 
@@ -77,7 +82,43 @@ class Oh2ndWorker(QThread):
 
                 kw.setdefault("on_progress", _on_progress)
                 kw.setdefault("on_log", lambda msg: self.log_message.emit(msg, "INFO"))
-                res = download_montgomery_briefs(**kw)
+
+                # Route per-case: split the cases list by county so each
+                # county's downloader only ever receives its own rows (a
+                # mixed-county selection otherwise sends Darke rows to the
+                # Montgomery downloader, which silently skips them).
+                all_cases = list(kw.get("cases") or [])
+                mont_rows = [c for c in all_cases if "montgomery" in str(c.get("county", "")).lower()]
+                darke_rows = [c for c in all_cases if "darke" in str(c.get("county", "")).lower()]
+                other_rows = [
+                    c for c in all_cases
+                    if c not in mont_rows and c not in darke_rows
+                ]
+
+                merged = {
+                    "downloaded": [], "skipped": [], "failed": [], "cases": []
+                }
+
+                def _merge(res: Any) -> None:
+                    for key in ("downloaded", "skipped", "failed", "cases"):
+                        merged[key].extend(list((res or {}).get(key) or []))
+
+                if mont_rows:
+                    mont_kw = dict(kw)
+                    mont_kw["cases"] = mont_rows
+                    mont_kw["county"] = "Montgomery"
+                    _merge(download_montgomery_briefs(**mont_kw))
+                if darke_rows:
+                    darke_kw = dict(kw)
+                    darke_kw["cases"] = darke_rows
+                    darke_kw["county"] = "Darke"
+                    _merge(download_darke_briefs(**darke_kw))
+                if other_rows and not mont_rows and not darke_rows:
+                    # Fallback: let the default downloader handle unknown rows.
+                    _merge(download_montgomery_briefs(**kw))
+
+                res = merged
+
                 if self._stop or self.isInterruptionRequested():
                     return
                 self.progress_updated.emit(100, 100)
