@@ -1233,17 +1233,32 @@ def _search_case(
     Verified live DOM (recon 2026-12-29):
       * input  — ``#gen_case_number`` in the ``#search1`` General Search pane
       * submit — ``#frmGenSearch button.btn-success`` (Search)
+
+    Optimization: reuses the in-app Search tab (#Home) when already on
+    pro.mcohio.org to avoid reloading the SPA and re-triggering Disclaimer/
+    reCAPTCHA v3 on every case.
     """
-    on_log("Navigating to pro.mcohio.org...")
-    page.goto(MONTGOMERY_URL, timeout=60000, wait_until="domcontentloaded")
+    # Check if already on pro.mcohio.org (SPA is loaded)
+    on_pro_mcohio = "pro.mcohio.org" in (page.url or "").lower()
 
-    # Gate 1: clear Disclaimer IMMEDIATELY before waiting on #LoadingModal
-    # or touching any search element.
-    on_log("Checking Disclaimer / CAPTCHA gate...")
-    if not _wait_for_user_gates(page, on_log, should_stop):
-        return False, "user_gate_not_cleared"
+    if not on_pro_mcohio:
+        # First case of the run, or page was navigated away — full navigation
+        on_log("Navigating to pro.mcohio.org...")
+        page.goto(MONTGOMERY_URL, timeout=60000, wait_until="domcontentloaded")
+        _wait_loading_gone(page, on_log, timeout_ms=5000)
 
-    _wait_loading_gone(page, on_log, timeout_ms=5000)
+        # Gate 1: clear Disclaimer IMMEDIATELY before waiting on #LoadingModal
+        # or touching any search element.
+        on_log("Checking Disclaimer / CAPTCHA gate...")
+        if not _wait_for_user_gates(page, on_log, should_stop):
+            return False, "user_gate_not_cleared"
+    else:
+        # Already on pro.mcohio.org — reuse the in-app Search tab (#Home)
+        on_log("Reusing in-app Search tab...")
+        # Fast no-op when no gate is up
+        if not _wait_for_user_gates(page, on_log, should_stop):
+            return False, "user_gate_not_cleared"
+        _wait_loading_gone(page, on_log, timeout_ms=5000)
 
     inp = _ensure_general_search(page, on_log, should_stop)
     if inp is None:
@@ -2379,6 +2394,7 @@ def download_montgomery_briefs(
                     status = "no_match"
                     case_message = "No Records Found"
                     log(f"[NO MATCH] {search_query}: No Records Found")
+                    continue
                 elif fail_reason or case_page is None:
                     status = "failed"
                     reason = fail_reason or "unknown"
