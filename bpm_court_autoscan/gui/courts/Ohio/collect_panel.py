@@ -1476,12 +1476,19 @@ class Oh2ndCollectPanel(QWidget):
         )
 
     def _copy_case_no(self) -> None:
-        row = self.matched_table.currentRow()
-        if row < 0 or row >= len(self._filtered_rows):
+        # Get all selected rows in table order (MultiSelection mode).
+        selected = self.matched_table.selectionModel().selectedRows()
+        if not selected:
             return
-        r = self._filtered_rows[row]
-        formatted = _format_case_number(r.get("case_no", ""), r.get("county", ""))
-        QApplication.clipboard().setText(formatted)
+        # Map row indices to _filtered_rows, sorted by row index to preserve table order.
+        rows = [self._filtered_rows[idx.row()] for idx in sorted(selected, key=lambda x: x.row())]
+        # Use case_search (exact search format) when available, else search_case_no, else case_no.
+        parts = []
+        for r in rows:
+            case_num = r.get("case_search") or r.get("search_case_no") or r.get("case_no", "")
+            if case_num:
+                parts.append(case_num)
+        QApplication.clipboard().setText("\n".join(parts))
 
     def _open_selected_pdf(self) -> None:
         row = self.matched_table.currentRow()
@@ -1951,7 +1958,10 @@ class Oh2ndCollectPanel(QWidget):
         # Prefer the county downloader's formatted search number (e.g. Darke
         # CourtVIEW "02CA01578") when it emits one; otherwise format here.
         search_case_no = str(result.get("formatted_case_no", "") or "").strip() \
+            or str(result.get("case_search", "") or "").strip() \
             or _format_case_number(docket, county)
+        # Store the exact search-formatted case number for Copy Case #.
+        case_search = str(result.get("case_search", "") or "").strip()
 
         if self._dl_active:
             docs_n = len(downloaded_docs)
@@ -1993,6 +2003,7 @@ class Oh2ndCollectPanel(QWidget):
             "downloaded_docs": downloaded_docs,
             "date_collected": datetime.now().strftime("%Y-%m-%d"),
             "search_case_no": search_case_no,
+            "case_search": case_search,
             # Per-case outcome from the downloader, so the hint banner can
             # show the right label ("No Records Found" vs "No BPM Documents
             # Found") instead of always saying the latter.
